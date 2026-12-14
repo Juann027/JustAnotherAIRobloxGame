@@ -25,6 +25,8 @@ export type ItemStack = {
 export type StorageContainer = {
 	Id: string,
 	DisplayName: string,
+	RoomId: string?,
+	BaseCapacity: number,
 	Capacity: number,
 	AllowedCategories: { string }?,
 	Entries: { ItemStack },
@@ -69,9 +71,12 @@ export type Reservation = {
 export type ContainerConfigSpec = {
 	Id: string,
 	DisplayName: string,
+	RoomId: string?,
 	Capacity: number,
 	AllowedCategories: { string }?,
 }
+
+export type ContainerAccessPredicate = (containerId: string) -> boolean
 
 export type InventoryState = {
 	DefaultBackpackCapacity: number,
@@ -310,6 +315,8 @@ function InventoryLogic.RegisterContainer(state: InventoryState, spec: Container
 	local container: StorageContainer = {
 		Id = spec.Id,
 		DisplayName = spec.DisplayName,
+		RoomId = spec.RoomId,
+		BaseCapacity = spec.Capacity,
 		Capacity = spec.Capacity,
 		AllowedCategories = allowedCopy,
 		Entries = {},
@@ -345,6 +352,19 @@ function InventoryLogic.SetPlayerCapacity(state: InventoryState, playerKey: stri
 	local bp = InventoryLogic.EnsurePlayer(state, playerKey)
 	bp.Capacity = newCapacity
 	return true
+end
+
+-- Capacity changes preserve all existing items (reductions never destroy overflow items)
+function InventoryLogic.SetContainerCapacity(state: InventoryState, containerId: string, newCapacity: number): (boolean, string)
+	if not isPositiveInteger(newCapacity) then
+		return false, "Capacity must be a positive whole number"
+	end
+	local container = state.Containers[containerId]
+	if not container then
+		return false, "Container not found"
+	end
+	container.Capacity = newCapacity
+	return true, string.format("%s capacity set to %d slots", container.DisplayName, newCapacity)
 end
 
 function InventoryLogic.GetBackpackUsedSlots(state: InventoryState, playerKey: string, catalog: ItemCatalogLike): number
@@ -811,16 +831,20 @@ function InventoryLogic.ConsumeItemPortion(
 	return true, string.format("Consumed 1 %s portion (%s)", expectedKind, def.DisplayName), def
 end
 
--- Find first unreserved consumable entry across shelter containers (prefer partially-consumed items first!)
+-- Find first unreserved consumable entry across accessible shelter containers (prefer partially-consumed items first!)
 function InventoryLogic.FindConsumableInShelter(
 	state: InventoryState,
 	expectedKind: "Food" | "Water",
-	catalog: ItemCatalogLike
+	catalog: ItemCatalogLike,
+	isContainerAccessible: ContainerAccessPredicate?
 ): (string?, string?)
 	local fallbackContainerId: string? = nil
 	local fallbackEntryId: string? = nil
 
 	for _, containerId in ipairs(state.ContainerOrder) do
+		if isContainerAccessible and not isContainerAccessible(containerId) then
+			continue
+		end
 		local container = state.Containers[containerId]
 		if container then
 			for _, entry in ipairs(container.Entries) do
@@ -863,7 +887,8 @@ end
 local function planAllocations(
 	state: InventoryState,
 	requirements: { ReservationRequirement },
-	catalog: ItemCatalogLike
+	catalog: ItemCatalogLike,
+	isContainerAccessible: ContainerAccessPredicate?
 ): (boolean, { ReservedAllocation }, { string })
 	local allocations: { ReservedAllocation } = {}
 	local missing: { string } = {}
@@ -882,6 +907,9 @@ local function planAllocations(
 		for _, containerId in ipairs(state.ContainerOrder) do
 			if needed <= 0 then
 				break
+			end
+			if isContainerAccessible and not isContainerAccessible(containerId) then
+				continue
 			end
 			local container = state.Containers[containerId]
 			if container then
@@ -922,9 +950,10 @@ end
 function InventoryLogic.CheckRequirements(
 	state: InventoryState,
 	requirements: { ReservationRequirement },
-	catalog: ItemCatalogLike
+	catalog: ItemCatalogLike,
+	isContainerAccessible: ContainerAccessPredicate?
 ): (boolean, { string })
-	local ok, _, missing = planAllocations(state, requirements, catalog)
+	local ok, _, missing = planAllocations(state, requirements, catalog, isContainerAccessible)
 	return ok, missing
 end
 
@@ -932,9 +961,10 @@ function InventoryLogic.ReserveResources(
 	state: InventoryState,
 	label: string,
 	requirements: { ReservationRequirement },
-	catalog: ItemCatalogLike
+	catalog: ItemCatalogLike,
+	isContainerAccessible: ContainerAccessPredicate?
 ): (boolean, string, string?)
-	local ok, allocations, missing = planAllocations(state, requirements, catalog)
+	local ok, allocations, missing = planAllocations(state, requirements, catalog, isContainerAccessible)
 	if not ok then
 		return false, "Cannot reserve: " .. table.concat(missing, ", "), nil
 	end
@@ -956,18 +986,23 @@ function InventoryLogic.ReleaseReservation(state: InventoryState, reservationId:
 	return true, string.format("Released reservation %s (%s)", reservationId, res.Label)
 end
 
+-- Deterministic policy: if any allocated container became inaccessible, reject commit cleanly without deleting items.
 function InventoryLogic.CommitReservation(
 	state: InventoryState,
 	reservationId: string,
-	catalog: ItemCatalogLike
+	catalog: ItemCatalogLike,
+	isContainerAccessible: ContainerAccessPredicate?
 ): (boolean, string)
 	local res = state.Reservations[reservationId]
 	if not res then
 		return false, "Reservation not found"
 	end
 
-	-- Validate all allocations still exist before mutating
+	-- Validate all allocations still exist and are accessible before mutating
 	for _, alloc in ipairs(res.Allocations) do
+		if isContainerAccessible and not isContainerAccessible(alloc.ContainerId) then
+			return false, "Cannot commit reservation: an allocated container is currently inaccessible"
+		end
 		local container = state.Containers[alloc.ContainerId]
 		if not container then
 			return false, "Reserved container missing"
@@ -996,20 +1031,28 @@ end
 -- 10. Derived Aggregate Shelter Overview (Single Source of Truth)
 export type ShelterOverview = {
 	TotalByCategory: { [string]: number },
-	AvailableByCategory: { [string]: number },
+	AccessibleByCategory: { [string]: number },
+	AvailableByCategory: { [string]: number }, -- Alias of AccessibleByCategory
 	ReservedByCategory: { [string]: number },
+	InaccessibleByCategory: { [string]: number },
 	TotalTradeValue: number,
 	ActiveReservationCount: number,
 }
 
-function InventoryLogic.GetShelterOverview(state: InventoryState, catalog: ItemCatalogLike): ShelterOverview
+function InventoryLogic.GetShelterOverview(
+	state: InventoryState,
+	catalog: ItemCatalogLike,
+	isContainerAccessible: ContainerAccessPredicate?
+): ShelterOverview
 	local totalByCat: { [string]: number } = {}
-	local availByCat: { [string]: number } = {}
+	local accessByCat: { [string]: number } = {}
 	local reservedByCat: { [string]: number } = {}
+	local inaccessByCat: { [string]: number } = {}
 	for _, cat in ipairs(catalog.Categories) do
 		totalByCat[cat] = 0
-		availByCat[cat] = 0
+		accessByCat[cat] = 0
 		reservedByCat[cat] = 0
+		inaccessByCat[cat] = 0
 	end
 
 	local totalTradeValue = 0
@@ -1017,6 +1060,7 @@ function InventoryLogic.GetShelterOverview(state: InventoryState, catalog: ItemC
 	for _, containerId in ipairs(state.ContainerOrder) do
 		local container = state.Containers[containerId]
 		if container then
+			local accessible = if isContainerAccessible then isContainerAccessible(containerId) else true
 			for _, entry in ipairs(container.Entries) do
 				local def = catalog.Get(entry.ItemId)
 				if def then
@@ -1028,11 +1072,15 @@ function InventoryLogic.GetShelterOverview(state: InventoryState, catalog: ItemC
 						InventoryLogic.GetReservedQuantityForEntry(state, containerId, entry.EntryId)
 					)
 					local reservedUnits = reservedItems * unitsPerItem
-					local availUnits = math.max(0, entryTotalUnits - reservedUnits)
 
 					totalByCat[cat] = (totalByCat[cat] or 0) + entryTotalUnits
 					reservedByCat[cat] = (reservedByCat[cat] or 0) + reservedUnits
-					availByCat[cat] = (availByCat[cat] or 0) + availUnits
+					if accessible then
+						local availUnits = math.max(0, entryTotalUnits - reservedUnits)
+						accessByCat[cat] = (accessByCat[cat] or 0) + availUnits
+					else
+						inaccessByCat[cat] = (inaccessByCat[cat] or 0) + entryTotalUnits
+					end
 					totalTradeValue += (def.TradeValue or 0) * entry.Quantity
 				end
 			end
@@ -1046,8 +1094,10 @@ function InventoryLogic.GetShelterOverview(state: InventoryState, catalog: ItemC
 
 	return {
 		TotalByCategory = totalByCat,
-		AvailableByCategory = availByCat,
+		AccessibleByCategory = accessByCat,
+		AvailableByCategory = accessByCat,
 		ReservedByCategory = reservedByCat,
+		InaccessibleByCategory = inaccessByCat,
 		TotalTradeValue = totalTradeValue,
 		ActiveReservationCount = activeResCount,
 	}
@@ -1059,6 +1109,7 @@ function InventoryLogic.Reset(state: InventoryState)
 	end
 	for _, container in pairs(state.Containers) do
 		container.Entries = {}
+		container.Capacity = container.BaseCapacity
 	end
 	state.ClaimedPickups = {}
 	state.DroppedItems = {}

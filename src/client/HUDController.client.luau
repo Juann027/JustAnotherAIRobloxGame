@@ -22,6 +22,7 @@ local RequestConsumeRemote = Remotes:WaitForChild("RequestConsume") :: RemoteEve
 local RequestRestartRemote = Remotes:WaitForChild("RequestRestart") :: RemoteEvent
 local RequestDevActionRemote = Remotes:WaitForChild("RequestDevAction") :: RemoteEvent
 local RequestInventoryActionRemote = Remotes:WaitForChild("RequestInventoryAction") :: RemoteEvent
+local RequestShelterActionRemote = Remotes:WaitForChild("RequestShelterAction") :: RemoteEvent
 local ContainerOpenedRemote = Remotes:WaitForChild("ContainerOpened") :: RemoteEvent
 
 -- Clean any existing HUD on respawn/reload
@@ -102,7 +103,7 @@ local phaseLabel = makeLabel(topPanel, "DAY 0 — SUPERMARKET", UDim2.new(1, -16
 local timerLabel = makeLabel(topPanel, "01:00", UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 32), 20, true, Color3.fromRGB(245, 245, 245), Enum.TextXAlignment.Center)
 
 -- 2. TOP LEFT: Survival Status & Quick Ration Buttons
-local survivalPanel = makePanel("SurvivalPanel", UDim2.fromOffset(250, 206), UDim2.fromOffset(12, 12))
+local survivalPanel = makePanel("SurvivalPanel", UDim2.fromOffset(250, 238), UDim2.fromOffset(12, 12))
 makeLabel(survivalPanel, "SURVIVOR STATUS", UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 6), 13, true, Color3.fromRGB(175, 190, 210))
 local hpLabel = makeLabel(survivalPanel, "Health: 100 / 100", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 30), 14, true, Color3.fromRGB(120, 230, 145))
 local staminaLabel = makeLabel(survivalPanel, "Stamina: 100 / 100", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 52), 14, true, Color3.fromRGB(120, 195, 245))
@@ -111,10 +112,11 @@ local waterStatusLabel = makeLabel(survivalPanel, "Water Today: THIRSTY (0 misse
 
 local eatButton = makeButton(survivalPanel, "Eat Food (1)", UDim2.fromOffset(112, 30), UDim2.fromOffset(8, 126), Color3.fromRGB(168, 92, 58))
 local drinkButton = makeButton(survivalPanel, "Drink Water (1)", UDim2.fromOffset(112, 30), UDim2.fromOffset(130, 126), Color3.fromRGB(58, 122, 178))
-local toggleStorageBtn = makeButton(survivalPanel, "Open Inventory & Storage [I]", UDim2.fromOffset(234, 28), UDim2.fromOffset(8, 166), Color3.fromRGB(64, 92, 124))
+local toggleStorageBtn = makeButton(survivalPanel, "Inventory & Storage [I]", UDim2.fromOffset(234, 28), UDim2.fromOffset(8, 164), Color3.fromRGB(64, 92, 124))
+local toggleShelterBtn = makeButton(survivalPanel, "Shelter & Upgrades [H]", UDim2.fromOffset(234, 28), UDim2.fromOffset(8, 198), Color3.fromRGB(78, 102, 74))
 
 -- 3. TOP RIGHT: Backpack Summary & Derived Aggregate Shelter Stock
-local inventoryPanel = makePanel("InventoryPanel", UDim2.fromOffset(272, 242), UDim2.new(1, -12, 0, 12), Vector2.new(1, 0))
+local inventoryPanel = makePanel("InventoryPanel", UDim2.fromOffset(276, 260), UDim2.new(1, -12, 0, 12), Vector2.new(1, 0))
 local backpackHeader = makeLabel(inventoryPanel, "BACKPACK: 0 / 8 slots", UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 6), 13, true, Color3.fromRGB(255, 220, 130))
 local backpackItemsLabel = makeLabel(inventoryPanel, "(Empty — collect items [E])", UDim2.new(1, -16, 0, 74), UDim2.fromOffset(8, 28), 11, false, Color3.fromRGB(220, 222, 228))
 backpackItemsLabel.TextYAlignment = Enum.TextYAlignment.Top
@@ -130,7 +132,8 @@ makeLabel(inventoryPanel, "SHELTER STOCK (AVAIL / RES)", UDim2.new(1, -16, 0, 20
 local foodWaterStockLabel = makeLabel(inventoryPanel, "Food: 0 (R:0)  |  Water: 0 (R:0)", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 134), 12, true, Color3.fromRGB(245, 245, 245))
 local toolsWeapStockLabel = makeLabel(inventoryPanel, "Tools: 0 (R:0)  |  Weapons: 0 (R:0)", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 156), 11, false, Color3.fromRGB(205, 210, 220))
 local luxMatStockLabel = makeLabel(inventoryPanel, "Luxury: 0 (R:0)  |  Materials: 0 (R:0)", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 176), 11, false, Color3.fromRGB(205, 210, 220))
-local windowsStatusLabel = makeLabel(inventoryPanel, "Windows: Checking...", UDim2.new(1, -16, 0, 32), UDim2.fromOffset(8, 200), 11, true, Color3.fromRGB(255, 185, 110))
+local inaccessibleStockLabel = makeLabel(inventoryPanel, "Inaccessible Stock: 0", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 196), 11, true, Color3.fromRGB(255, 155, 125))
+local windowsStatusLabel = makeLabel(inventoryPanel, "Windows: Checking...", UDim2.new(1, -16, 0, 32), UDim2.fromOffset(8, 218), 11, true, Color3.fromRGB(255, 185, 110))
 
 -- 4. FUNCTIONAL INVENTORY & STORAGE TESTING DRAWER (Center, toggled via [I] or Container Prompt)
 local storagePanel = makePanel("StorageManagementPanel", UDim2.fromOffset(720, 390), UDim2.new(0.5, 0, 0.5, 10), Vector2.new(0.5, 0.5))
@@ -207,6 +210,44 @@ addCorner(resScroll, 6)
 local resListLayout = Instance.new("UIListLayout")
 resListLayout.Padding = UDim.new(0, 4)
 resListLayout.Parent = resScroll
+
+-- 4B. FUNCTIONAL SHELTER MANAGEMENT & UPGRADES DRAWER (Version 0.3.0 — toggled via [H])
+local shelterPanel = makePanel("ShelterManagementPanel", UDim2.fromOffset(720, 390), UDim2.new(0.5, 0, 0.5, 10), Vector2.new(0.5, 0.5))
+shelterPanel.BackgroundTransparency = 0.08
+shelterPanel.Visible = false
+
+makeLabel(shelterPanel, "SHELTER MANAGEMENT, OCCUPANCY & UPGRADES (0.3.0 TEST UI)", UDim2.new(1, -80, 0, 24), UDim2.fromOffset(10, 8), 13, true, Color3.fromRGB(165, 235, 180))
+local closeShelterBtn = makeButton(shelterPanel, "Close", UDim2.fromOffset(60, 24), UDim2.new(1, -70, 0, 8), Color3.fromRGB(120, 52, 52))
+
+local shelterMetaLabel = makeLabel(shelterPanel, "Host: - | Occupancy: -", UDim2.new(1, -20, 0, 30), UDim2.fromOffset(10, 34), 11, true, Color3.fromRGB(220, 232, 245))
+
+makeLabel(shelterPanel, "ROOMS & CONDITIONS", UDim2.fromOffset(370, 20), UDim2.fromOffset(10, 68), 12, true, Color3.fromRGB(255, 220, 135))
+local roomsScroll = Instance.new("ScrollingFrame")
+roomsScroll.Size = UDim2.fromOffset(370, 290)
+roomsScroll.Position = UDim2.fromOffset(10, 90)
+roomsScroll.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+roomsScroll.BorderSizePixel = 0
+roomsScroll.ScrollBarThickness = 6
+roomsScroll.CanvasSize = UDim2.fromOffset(0, 0)
+roomsScroll.Parent = shelterPanel
+addCorner(roomsScroll, 6)
+local roomsListLayout = Instance.new("UIListLayout")
+roomsListLayout.Padding = UDim.new(0, 6)
+roomsListLayout.Parent = roomsScroll
+
+makeLabel(shelterPanel, "SHELTER UPGRADES (HOST ONLY)", UDim2.fromOffset(320, 20), UDim2.fromOffset(390, 68), 12, true, Color3.fromRGB(150, 235, 185))
+local upgradesScroll = Instance.new("ScrollingFrame")
+upgradesScroll.Size = UDim2.fromOffset(320, 290)
+upgradesScroll.Position = UDim2.fromOffset(390, 90)
+upgradesScroll.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+upgradesScroll.BorderSizePixel = 0
+upgradesScroll.ScrollBarThickness = 6
+upgradesScroll.CanvasSize = UDim2.fromOffset(0, 0)
+upgradesScroll.Parent = shelterPanel
+addCorner(upgradesScroll, 6)
+local upgradesListLayout = Instance.new("UIListLayout")
+upgradesListLayout.Padding = UDim.new(0, 6)
+upgradesListLayout.Parent = upgradesScroll
 
 -- 5. NIGHTTIME THREAT WARNING BANNER
 local threatBanner = makePanel("ThreatBanner", UDim2.fromOffset(520, 56), UDim2.new(0.5, 0, 0, 82), Vector2.new(0.5, 0))
@@ -373,12 +414,19 @@ local function renderStorageDrawer()
 			targetContainerName = SHORT_CONTAINER_NAMES[c.Id] or c.DisplayName
 		end
 		local shortName = SHORT_CONTAINER_NAMES[c.Id] or c.DisplayName
+		local tabLabel = if c.IsAccessible == false
+			then (shortName .. " [LOCK]")
+			else string.format("%s (%d/%d)", shortName, c.UsedSlots or 0, c.Capacity or 0)
+		local tabColor = if c.IsAccessible == false
+			then Color3.fromRGB(110, 48, 48)
+			elseif c.Id == selectedContainerId then Color3.fromRGB(58, 122, 88)
+			else Color3.fromRGB(48, 54, 68)
 		local tabBtn = makeButton(
 			containerTabBar,
-			string.format("%s (%d/%d)", shortName, c.UsedSlots or 0, c.Capacity or 0),
+			tabLabel,
 			UDim2.fromOffset(85, 24),
 			UDim2.new(),
-			if c.Id == selectedContainerId then Color3.fromRGB(58, 122, 88) else Color3.fromRGB(48, 54, 68)
+			tabColor
 		)
 		tabBtn.TextSize = 10
 		tabBtn.MouseButton1Click:Connect(function()
@@ -453,7 +501,10 @@ local function renderStorageDrawer()
 		containerScroll.CanvasSize = UDim2.fromOffset(0, #cEntries * 56)
 	end
 
-	-- 4. Render Active Reservations
+	-- 4. Render Active Reservations (dev test controls hidden for non-devs)
+	local isDev = latestState.IsDevAuthorized == true
+	resMatBtn.Visible = isDev
+	resToolMatBtn.Visible = isDev
 	clearListChildren(resScroll)
 	local reservations = latestState.Reservations or {}
 	for _, res in ipairs(reservations) do
@@ -466,25 +517,185 @@ local function renderStorageDrawer()
 
 		makeLabel(row, string.format("%s (%s)", tostring(res.Label), tostring(res.ReservationId)), UDim2.new(1, -8, 0, 20), UDim2.fromOffset(4, 2), 10, true, Color3.fromRGB(255, 215, 145))
 
-		local relBtn = makeButton(row, "Release", UDim2.fromOffset(82, 22), UDim2.fromOffset(4, 25), Color3.fromRGB(88, 96, 114))
-		relBtn.TextSize = 10
-		relBtn.MouseButton1Click:Connect(function()
-			RequestInventoryActionRemote:FireServer({
-				Action = "ReleaseReservation",
-				ReservationId = res.ReservationId,
-			})
-		end)
+		if isDev then
+			local relBtn = makeButton(row, "Release", UDim2.fromOffset(82, 22), UDim2.fromOffset(4, 25), Color3.fromRGB(88, 96, 114))
+			relBtn.TextSize = 10
+			relBtn.MouseButton1Click:Connect(function()
+				RequestInventoryActionRemote:FireServer({
+					Action = "ReleaseReservation",
+					ReservationId = res.ReservationId,
+				})
+			end)
 
-		local commitBtn = makeButton(row, "Commit", UDim2.fromOffset(82, 22), UDim2.fromOffset(92, 25), Color3.fromRGB(64, 128, 82))
-		commitBtn.TextSize = 10
-		commitBtn.MouseButton1Click:Connect(function()
-			RequestInventoryActionRemote:FireServer({
-				Action = "CommitReservation",
-				ReservationId = res.ReservationId,
+			local commitBtn = makeButton(row, "Commit", UDim2.fromOffset(82, 22), UDim2.fromOffset(92, 25), Color3.fromRGB(64, 128, 82))
+			commitBtn.TextSize = 10
+			commitBtn.MouseButton1Click:Connect(function()
+				RequestInventoryActionRemote:FireServer({
+					Action = "CommitReservation",
+					ReservationId = res.ReservationId,
+				})
+			end)
+		end
+	end
+	resScroll.CanvasSize = UDim2.fromOffset(0, #reservations * 56)
+end
+
+local function formatRequirementsText(reqs: any): string
+	if typeof(reqs) ~= "table" or #reqs == 0 then
+		return "None"
+	end
+	local parts = {}
+	for _, r in ipairs(reqs) do
+		local target = r.ItemId or (if r.Tag then ("tag:" .. tostring(r.Tag)) else tostring(r.Category or "item"))
+		local suffix = if r.Reusable then " (kept)" else ""
+		table.insert(parts, string.format("%dx %s%s", r.Quantity or 1, tostring(target), suffix))
+	end
+	return table.concat(parts, ", ")
+end
+
+local function renderShelterDrawer()
+	if not latestState or not shelterPanel.Visible then
+		return
+	end
+	local sh = latestState.Shelter
+	if not sh then
+		return
+	end
+	local occ = sh.Occupancy or {}
+	local hostTag = if sh.IsHost then (tostring(sh.HostName) .. " (YOU)") else tostring(sh.HostName)
+	shelterMetaLabel.Text = string.format(
+		"Host: %s  |  Humans: %d  |  NPCs: %d / %d (Solo:%d + Exp:%d from %d rooms)",
+		hostTag,
+		occ.HumanPlayers or 0,
+		occ.CurrentNpcs or 0,
+		occ.TotalNpcCapacity or 0,
+		occ.SoloCompanionAllowance or 0,
+		occ.AdditionalNpcCapacity or 0,
+		occ.QualifyingUnlockedRooms or 0
+	)
+
+	local isDev = latestState.IsDevAuthorized == true
+	clearListChildren(roomsScroll)
+	local rooms = sh.Rooms or {}
+	for _, r in ipairs(rooms) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -8, 0, if isDev then 78 else 52)
+		row.BackgroundColor3 = if r.IsAvailable then Color3.fromRGB(30, 36, 44) else Color3.fromRGB(52, 30, 32)
+		row.BorderSizePixel = 0
+		row.Parent = roomsScroll
+		addCorner(row, 4)
+
+		local lockStr = if r.IsUnlocked then "Unlocked" else "LOCKED"
+		local expStr = if r.IsExposed then "EXPOSED" else "Safe"
+		local availStr = if r.IsAvailable then "USABLE" else ("UNAVAILABLE: " .. tostring(r.UnavailableReason))
+		makeLabel(
+			row,
+			string.format("%s [%s | %s | %s]", tostring(r.DisplayName), lockStr, tostring(r.Condition), expStr),
+			UDim2.new(1, -8, 0, 18),
+			UDim2.fromOffset(6, 3),
+			11,
+			true,
+			if r.IsAvailable then Color3.fromRGB(230, 245, 235) else Color3.fromRGB(255, 165, 165)
+		)
+		local contStr = if r.ContainerIds and #r.ContainerIds > 0 then table.concat(r.ContainerIds, ", ") else "none"
+		makeLabel(
+			row,
+			string.format("%s | Containers: %s", availStr, contStr),
+			UDim2.new(1, -8, 0, 24),
+			UDim2.fromOffset(6, 22),
+			10,
+			false,
+			Color3.fromRGB(190, 200, 215)
+		)
+
+		if isDev then
+			local bx = 6
+			local dmgBtn = makeButton(row, "Damaged", UDim2.fromOffset(68, 22), UDim2.fromOffset(bx, 50), Color3.fromRGB(132, 92, 46))
+			dmgBtn.TextSize = 10
+			dmgBtn.MouseButton1Click:Connect(function()
+				RequestShelterActionRemote:FireServer({ Action = "DevSetRoomCondition", RoomId = r.Id, Condition = "Damaged" })
+			end)
+			bx += 72
+
+			local unBtn = makeButton(row, "Unusable", UDim2.fromOffset(68, 22), UDim2.fromOffset(bx, 50), Color3.fromRGB(142, 48, 48))
+			unBtn.TextSize = 10
+			unBtn.MouseButton1Click:Connect(function()
+				RequestShelterActionRemote:FireServer({ Action = "DevSetRoomCondition", RoomId = r.Id, Condition = "Unusable" })
+			end)
+			bx += 72
+
+			local okBtn = makeButton(row, "Restore", UDim2.fromOffset(64, 22), UDim2.fromOffset(bx, 50), Color3.fromRGB(52, 118, 76))
+			okBtn.TextSize = 10
+			okBtn.MouseButton1Click:Connect(function()
+				RequestShelterActionRemote:FireServer({ Action = "DevSetRoomCondition", RoomId = r.Id, Condition = "Intact" })
+			end)
+			bx += 68
+
+			if not r.IsUnlocked then
+				local unlBtn = makeButton(row, "Dev Unlock", UDim2.fromOffset(74, 22), UDim2.fromOffset(bx, 50), Color3.fromRGB(72, 96, 148))
+				unlBtn.TextSize = 10
+				unlBtn.MouseButton1Click:Connect(function()
+					RequestShelterActionRemote:FireServer({ Action = "DevUnlockRoom", RoomId = r.Id })
+				end)
+			end
+		end
+	end
+	roomsScroll.CanvasSize = UDim2.fromOffset(0, #rooms * (if isDev then 84 else 58))
+
+	clearListChildren(upgradesScroll)
+	local upgrades = sh.Upgrades or {}
+	for _, u in ipairs(upgrades) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -8, 0, 108)
+		row.BackgroundColor3 = Color3.fromRGB(30, 35, 44)
+		row.BorderSizePixel = 0
+		row.Parent = upgradesScroll
+		addCorner(row, 4)
+
+		makeLabel(
+			row,
+			string.format("%s (Lv %d / %d)", tostring(u.DisplayName), u.CurrentLevel or 0, u.MaxLevel or 1),
+			UDim2.new(1, -10, 0, 18),
+			UDim2.fromOffset(6, 4),
+			11,
+			true,
+			Color3.fromRGB(165, 235, 185)
+		)
+		makeLabel(
+			row,
+			"Cost: " .. formatRequirementsText(u.NextRequirements),
+			UDim2.new(1, -10, 0, 26),
+			UDim2.fromOffset(6, 24),
+			10,
+			false,
+			Color3.fromRGB(230, 220, 175)
+		)
+		makeLabel(
+			row,
+			"Status: " .. tostring(u.StatusReason or ""),
+			UDim2.new(1, -10, 0, 22),
+			UDim2.fromOffset(6, 50),
+			10,
+			false,
+			if u.CanApply then Color3.fromRGB(130, 235, 150) else Color3.fromRGB(220, 165, 130)
+		)
+
+		local applyBtn = makeButton(
+			row,
+			if (u.CurrentLevel or 0) >= (u.MaxLevel or 1) then "MAX LEVEL" else "Apply Upgrade",
+			UDim2.fromOffset(130, 24),
+			UDim2.fromOffset(6, 76),
+			if u.CanApply then Color3.fromRGB(52, 128, 82) else Color3.fromRGB(72, 76, 86)
+		)
+		applyBtn.TextSize = 11
+		applyBtn.MouseButton1Click:Connect(function()
+			RequestShelterActionRemote:FireServer({
+				Action = "ApplyUpgrade",
+				UpgradeId = u.Id,
 			})
 		end)
 	end
-	resScroll.CanvasSize = UDim2.fromOffset(0, #reservations * 56)
+	upgradesScroll.CanvasSize = UDim2.fromOffset(0, #upgrades * 114)
 end
 
 -- Wire top-level buttons
@@ -495,11 +706,20 @@ drinkButton.MouseButton1Click:Connect(function()
 	RequestConsumeRemote:FireServer("Water")
 end)
 toggleStorageBtn.MouseButton1Click:Connect(function()
+	shelterPanel.Visible = false
 	storagePanel.Visible = not storagePanel.Visible
 	renderStorageDrawer()
 end)
 closeStorageBtn.MouseButton1Click:Connect(function()
 	storagePanel.Visible = false
+end)
+toggleShelterBtn.MouseButton1Click:Connect(function()
+	storagePanel.Visible = false
+	shelterPanel.Visible = not shelterPanel.Visible
+	renderShelterDrawer()
+end)
+closeShelterBtn.MouseButton1Click:Connect(function()
+	shelterPanel.Visible = false
 end)
 depositAllBtn.MouseButton1Click:Connect(function()
 	RequestInventoryActionRemote:FireServer({
@@ -564,8 +784,13 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		return
 	end
 	if input.KeyCode == Enum.KeyCode.I then
+		shelterPanel.Visible = false
 		storagePanel.Visible = not storagePanel.Visible
 		renderStorageDrawer()
+	elseif input.KeyCode == Enum.KeyCode.H then
+		storagePanel.Visible = false
+		shelterPanel.Visible = not shelterPanel.Visible
+		renderShelterDrawer()
 	end
 end)
 
@@ -718,7 +943,13 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 		resv.Materials or 0
 	)
 
-	-- Windows / Exposed Rooms
+	local inacc = overview.InaccessibleByCategory or {}
+	local totalInacc = 0
+	for _, v in pairs(inacc) do
+		totalInacc += v
+	end
+	inaccessibleStockLabel.Text = string.format("Inaccessible Stock: %d units", totalInacc)
+	inaccessibleStockLabel.TextColor3 = if totalInacc > 0 then Color3.fromRGB(255, 130, 110) else Color3.fromRGB(165, 175, 190)
 	local exposed = state.ExposedRooms or {}
 	if state.Phase == "DayZero" then
 		windowsStatusLabel.Text = "Shelter Windows: Arrive on Day 1"
@@ -790,5 +1021,8 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 
 	if storagePanel.Visible then
 		renderStorageDrawer()
+	end
+	if shelterPanel.Visible then
+		renderShelterDrawer()
 	end
 end)

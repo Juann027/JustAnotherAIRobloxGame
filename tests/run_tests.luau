@@ -13,6 +13,7 @@ local process = require("@lune/process")
 local Config = require("../src/shared/Config")
 local ItemCatalog = require("../src/shared/ItemCatalog")
 local InventoryLogic = require("../src/shared/InventoryLogic")
+local ShelterLogic = require("../src/shared/ShelterLogic")
 local SurvivalLogic = require("../src/shared/SurvivalLogic")
 local MatchStateLogic = require("../src/shared/MatchStateLogic")
 
@@ -327,6 +328,146 @@ runTest("MatchStateLogic phase cycle and clean Reset still hold", function()
 	assertEq(toNight.ResolveDailyBoundary, true, "daily boundary resolved once")
 	MatchStateLogic.Reset(m, Config)
 	assertEq(m.Phase, "DayZero", "reset returns to DayZero")
+end)
+
+-- 9. Version 0.3.0 Shelter Management Tests
+runTest("Shelter orthogonal room state, night exposure gating, and container accessibility", function()
+	local sh = ShelterLogic.New(Config)
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	-- Blocked room starts locked & unavailable
+	assertEq(sh.Rooms.blocked_room.IsUnlocked, false, "blocked_room starts locked")
+	local blkAvail = ShelterLogic.IsRoomFunctionallyAvailable(sh, "blocked_room", m)
+	assertEq(blkAvail, false, "locked blocked_room unavailable")
+
+	-- Living room can be Unlocked + Damaged simultaneously and still remain usable until Unusable
+	assertEq(ShelterLogic.SetRoomCondition(sh, "living_room", "Damaged"), true, "set living_room Damaged")
+	assertEq(sh.Rooms.living_room.IsUnlocked, true, "still unlocked")
+	assertEq(sh.Rooms.living_room.Condition, "Damaged", "condition is Damaged")
+	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), true, "Damaged room still usable during Day")
+	assertTrue(ShelterLogic.GetRoomRepairRequirements(sh, "living_room", Config) ~= nil, "repair requirements exposed")
+
+	-- Night exposure on Living Room window makes Living Room and its tool_storage inaccessible
+	MatchStateLogic.SetPhase(m, "Night", Config)
+	assertEq(ShelterLogic.IsRoomExposed(sh, "living_room", m), true, "living_room exposed at night")
+	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), false, "exposed room unavailable at night")
+	assertEq(ShelterLogic.IsContainerAccessible(sh, "tool_storage", m), false, "tool_storage gated by living_room exposure")
+
+	-- Covering Living Room window restores availability via single source of truth
+	MatchStateLogic.InteractWindow(m, "living_room_window") -- Open -> Closed
+	MatchStateLogic.InteractWindow(m, "living_room_window") -- Closed -> Covered
+	assertEq(ShelterLogic.IsContainerAccessible(sh, "tool_storage", m), true, "tool_storage accessible once window covered")
+end)
+
+runTest("Unavailable room blocks container access & reservation commit without losing stored items", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "f1", "canned_beans", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "w1", "wood_planks", 2, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "food_cabinet", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "general_crate", ItemCatalog)
+
+	local filter = ShelterLogic.MakeContainerAccessFilter(sh, m)
+	local resOk, _, resId = InventoryLogic.ReserveResources(
+		inv,
+		"Kitchen Wood Task",
+		{ { ItemId = "wood_planks", Quantity = 1, Reusable = false } },
+		ItemCatalog,
+		filter
+	)
+	assertEq(resOk, true, "reserved wood in general_crate")
+
+	-- Make Kitchen Unusable -> containers become inaccessible, items preserved, commit blocked
+	ShelterLogic.SetRoomCondition(sh, "kitchen", "Unusable")
+	local ovBlocked = InventoryLogic.GetShelterOverview(inv, ItemCatalog, filter)
+	assertEq(ovBlocked.TotalByCategory.Food, 2, "Total Food still 2 (never deleted)")
+	assertEq(ovBlocked.AccessibleByCategory.Food, 0, "Accessible Food = 0 while kitchen unusable")
+	assertEq(ovBlocked.InaccessibleByCategory.Food, 2, "Inaccessible Food = 2")
+	local cid = InventoryLogic.FindConsumableInShelter(inv, "Food", ItemCatalog, filter)
+	assertEq(cid, nil, "FindConsumableInShelter skips inaccessible kitchen")
+	local commitBlocked = InventoryLogic.CommitReservation(inv, resId :: string, ItemCatalog, filter)
+	assertEq(commitBlocked, false, "CommitReservation rejected while room unavailable")
+
+	-- Restore Kitchen -> items and reservation commit work cleanly again
+	ShelterLogic.SetRoomCondition(sh, "kitchen", "Intact")
+	local ovRestored = InventoryLogic.GetShelterOverview(inv, ItemCatalog, filter)
+	assertEq(ovRestored.AccessibleByCategory.Food, 2, "Food accessible again after restore")
+	assertEq(ovRestored.InaccessibleByCategory.Food, 0, "Inaccessible Food = 0")
+	assertEq(InventoryLogic.CommitReservation(inv, resId :: string, ItemCatalog, filter), true, "commit succeeds after restore")
+
+	-- Capacity reduction never destroys overflow items
+	InventoryLogic.SetContainerCapacity(inv, "food_cabinet", 1)
+	assertEq(#inv.Containers.food_cabinet.Entries, 1, "existing entry preserved on capacity reduction")
+end)
+
+runTest("Occupancy calculation supports solo companion baseline and expansion via unlocked rooms", function()
+	local sh = ShelterLogic.New(Config)
+	local soloOcc = ShelterLogic.GetOccupancySummary(sh, 1, 1, Config)
+	assertEq(soloOcc.SoloCompanionAllowance, 1, "solo starts with 1 companion allowance")
+	assertEq(soloOcc.AdditionalNpcCapacity, 0, "0 additional NPC slots before expansion")
+	assertEq(soloOcc.TotalNpcCapacity, 1, "solo total NPC cap = 1 without expansion")
+
+	local coopOcc = ShelterLogic.GetOccupancySummary(sh, 2, 0, Config)
+	assertEq(coopOcc.SoloCompanionAllowance, 0, "multiplayer has 0 solo companion allowance")
+	assertEq(coopOcc.TotalNpcCapacity, 0, "multiplayer starts with 0 NPC cap")
+
+	-- Unlocking blocked_room brings qualifying unlocked rooms to 4 -> +1 additional NPC capacity
+	ShelterLogic.UnlockRoom(sh, "blocked_room")
+	local expandedOcc = ShelterLogic.GetOccupancySummary(sh, 2, 0, Config)
+	assertEq(expandedOcc.QualifyingUnlockedRooms, 4, "4 qualifying unlocked rooms")
+	assertEq(expandedOcc.AdditionalNpcCapacity, 1, "+1 additional NPC capacity after unlock")
+	assertEq(expandedOcc.TotalNpcCapacity, 1, "coop total NPC cap = 1")
+end)
+
+runTest("Host authority, deterministic succession, storage upgrade (material sink + tool preserved), and Reset", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	-- Host assignment & non-host rejection
+	ShelterLogic.AssignHostIfNeeded(sh, { "p1", "p2" })
+	assertEq(ShelterLogic.IsHost(sh, "p1"), true, "p1 is host")
+	assertEq(ShelterLogic.IsHost(sh, "p2"), false, "p2 is not host")
+
+	-- Collect materials + reusable tool and deposit
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "wp1", "wood_planks", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "nb1", "nails_box", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "tb1", "toolbox", 1, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "tool_storage", ItemCatalog)
+
+	-- Non-host rejected
+	local nonHostOk = ShelterLogic.ApplyUpgrade(sh, InventoryLogic, inv, "general_storage_expansion", "p2", ItemCatalog, Config, m)
+	assertEq(nonHostOk, false, "non-host rejected from structural upgrade")
+
+	-- Host applies General Storage Expansion Lv1
+	local baseCap = inv.Containers.general_crate.Capacity
+	local upgOk = ShelterLogic.ApplyUpgrade(sh, InventoryLogic, inv, "general_storage_expansion", "p1", ItemCatalog, Config, m)
+	assertEq(upgOk, true, "host upgrade Lv1 succeeds")
+	assertEq(inv.Containers.general_crate.Capacity, baseCap + 4, "general_crate capacity increased by +4")
+
+	-- Verify materials consumed and reusable toolbox preserved!
+	local ov = InventoryLogic.GetShelterOverview(inv, ItemCatalog, ShelterLogic.MakeContainerAccessFilter(sh, m))
+	assertEq(ov.TotalByCategory.Materials, 0, "wood_planks and nails_box consumed")
+	assertEq(ov.TotalByCategory.Tools, 1, "reusable toolbox preserved")
+
+	-- Duplicate Lv2 request without sufficient materials rejected
+	local dupOk = ShelterLogic.ApplyUpgrade(sh, InventoryLogic, inv, "general_storage_expansion", "p1", ItemCatalog, Config, m)
+	assertEq(dupOk, false, "Lv2 rejected when materials insufficient")
+
+	-- Deterministic host succession when p1 disconnects
+	local nextHost = ShelterLogic.OnPlayerDisconnected(sh, "p1", { "p2" })
+	assertEq(nextHost, "p2", "p2 becomes host when p1 disconnects")
+
+	-- Reset restores rooms, upgrade levels, and container base capacities
+	ShelterLogic.Reset(sh, Config)
+	InventoryLogic.Reset(inv)
+	assertEq(sh.UpgradeLevels.general_storage_expansion, 0, "upgrade level reset to 0")
+	assertEq(inv.Containers.general_crate.Capacity, baseCap, "general_crate capacity reset to base")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))
