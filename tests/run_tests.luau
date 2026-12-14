@@ -15,6 +15,7 @@ local ItemCatalog = require("../src/shared/ItemCatalog")
 local InventoryLogic = require("../src/shared/InventoryLogic")
 local ShelterLogic = require("../src/shared/ShelterLogic")
 local SurvivalLogic = require("../src/shared/SurvivalLogic")
+local SurvivorRegistry = require("../src/shared/SurvivorRegistry")
 local MatchStateLogic = require("../src/shared/MatchStateLogic")
 
 local passed = 0
@@ -468,6 +469,144 @@ runTest("Host authority, deterministic succession, storage upgrade (material sin
 	InventoryLogic.Reset(inv)
 	assertEq(sh.UpgradeLevels.general_storage_expansion, 0, "upgrade level reset to 0")
 	assertEq(inv.Containers.general_crate.Capacity, baseCap, "general_crate capacity reset to base")
+end)
+
+-- 10. Version 0.4.0 Survivors, Energy, Labor, Professions & Recruitment Tests
+runTest("Match composition locks Solo (1 companion) vs Multiplayer (0 companions) and rejoin never resets Energy", function()
+	-- Solo
+	local soloReg = SurvivorRegistry.New()
+	SurvivorRegistry.EnsureHumanSurvivor(soloReg, 101, "SoloPlayer", Config, 0)
+	local mode, comp = SurvivorRegistry.LockMatchComposition(soloReg, 1, Config)
+	assertEq(mode, "Solo", "1 player locks Solo")
+	assertTrue(comp ~= nil, "solo companion spawned")
+	assertEq(SurvivorRegistry.GetLivingNpcCount(soloReg), 1, "1 living companion NPC")
+	assertEq(SurvivorRegistry.GetTeamEnergySummary(soloReg, "Home").TotalRemainingEnergy, 8, "1H + 1NPC = 8 Home Energy")
+
+	-- Multiplayer
+	local coopReg = SurvivorRegistry.New()
+	local h1 = SurvivorRegistry.EnsureHumanSurvivor(coopReg, 201, "P1", Config, 0)
+	SurvivorRegistry.EnsureHumanSurvivor(coopReg, 202, "P2", Config, 0)
+	local coopMode, coopComp = SurvivorRegistry.LockMatchComposition(coopReg, 2, Config)
+	assertEq(coopMode, "Multiplayer", "2 players locks Multiplayer")
+	assertEq(coopComp, nil, "multiplayer starts with 0 companion NPCs")
+
+	-- Spend 2E from P1, disconnect P2 and P1, then rejoin P1 -> Mode stays Multiplayer & Energy stays 2E
+	assertEq(SurvivorRegistry.SpendEnergy(coopReg, { h1.SurvivorId }, 2, "UpgradeWork", "kitchen", "Home"), true, "P1 spends 2E")
+	assertEq(h1.RemainingEnergy, 2, "P1 has 2E remaining")
+	SurvivorRegistry.MarkHumanDisconnected(coopReg, 202)
+	SurvivorRegistry.MarkHumanDisconnected(coopReg, 201)
+	assertEq(coopReg.MatchMode, "Multiplayer", "disconnect does not downgrade Multiplayer to Solo")
+	assertEq(SurvivorRegistry.GetLivingNpcCount(coopReg), 0, "disconnect does not spawn companion NPC")
+
+	local h1Rejoined = SurvivorRegistry.EnsureHumanSurvivor(coopReg, 201, "P1", Config, 1)
+	assertEq(h1Rejoined.RemainingEnergy, 2, "rejoin preserves spent Energy (no fresh Energy)")
+end)
+
+runTest("Labor-integrated upgrades spend Energy, reject insufficient Energy atomically, and apply Carpenter/Mechanic modifiers", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
+	local human = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local _, comp = SurvivorRegistry.LockMatchComposition(reg, 1, Config)
+	assertTrue(comp ~= nil, "companion exists")
+	local compId = (comp :: any).SurvivorId
+
+	-- Deposit materials + reusable tool
+	InventoryLogic.TryPickupWorldItem(inv, "101", "wp1", "wood_planks", 5, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "nb1", "nails_box", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "ms1", "metal_scrap", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "tb1", "toolbox", 1, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "tool_storage", ItemCatalog)
+
+	-- Companion performs General Storage Expansion Lv1 (2E)
+	local upg1Ok = ShelterLogic.ApplyUpgrade(
+		sh, InventoryLogic, inv, "general_storage_expansion", "101", ItemCatalog, Config, m,
+		SurvivorRegistry, reg, { compId }
+	)
+	assertEq(upg1Ok, true, "NPC completes storage expansion Lv1")
+	assertEq((comp :: any).RemainingEnergy, 2, "companion spent 2E (4 -> 2)")
+	assertEq(inv.Containers.general_crate.Capacity, 20, "general_crate expanded 16 -> 20")
+
+	-- Attempt Blocked Room Unlock (3E) with ONLY companion (2E left) -> must fail WITHOUT consuming materials!
+	local matBeforeFail = InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Materials
+	local failUpg = ShelterLogic.ApplyUpgrade(
+		sh, InventoryLogic, inv, "blocked_room_unlock", "101", ItemCatalog, Config, m,
+		SurvivorRegistry, reg, { compId }
+	)
+	assertEq(failUpg, false, "blocked_room_unlock rejected with insufficient Energy")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Materials, matBeforeFail, "materials untouched on failed Energy check")
+
+	-- Unlock Blocked Room using Human + Companion combined (3E), then recruit Sam (Carpenter)
+	local unlockOk = ShelterLogic.ApplyUpgrade(
+		sh, InventoryLogic, inv, "blocked_room_unlock", "101", ItemCatalog, Config, m,
+		SurvivorRegistry, reg, { human.SurvivorId, compId }
+	)
+	assertEq(unlockOk, true, "blocked_room_unlock succeeds with combined Energy")
+	assertEq(sh.Rooms.blocked_room.IsUnlocked, true, "blocked_room unlocked")
+
+	-- Spawn & recruit Sam (Carpenter, joins with 2E)
+	SurvivorRegistry.SpawnCandidate(reg, 1, Config)
+	local recOk, _, sam = SurvivorRegistry.AcceptCandidate(reg, "101", sh, ShelterLogic, Config, m)
+	assertEq(recOk, true, "recruited Sam (Carpenter) after unlocking blocked_room")
+	assertTrue(sam ~= nil and sam.Profession == "Carpenter", "Sam is Carpenter")
+	assertEq((sam :: any).RemainingEnergy, 2, "newly recruited NPC joins with 2E")
+
+	-- Carpenter reduces General Storage Expansion Lv2 labor cost from 2E -> 1E!
+	local upg2Ok = ShelterLogic.ApplyUpgrade(
+		sh, InventoryLogic, inv, "general_storage_expansion", "101", ItemCatalog, Config, m,
+		SurvivorRegistry, reg, { (sam :: any).SurvivorId }
+	)
+	assertEq(upg2Ok, true, "Carpenter completes Lv2 with 1E discount")
+	assertEq((sam :: any).RemainingEnergy, 1, "Sam spent only 1E (2 -> 1)")
+	assertEq(inv.Containers.general_crate.Capacity, 24, "general_crate expanded 20 -> 24")
+
+	-- Second recruitment rejected because NPC capacity (2/2) is now full
+	SurvivorRegistry.SpawnCandidate(reg, 1, Config)
+	local overRecOk = SurvivorRegistry.AcceptCandidate(reg, "101", sh, ShelterLogic, Config, m)
+	assertEq(overRecOk, false, "recruitment rejected when NPC capacity is full")
+end)
+
+runTest("Overcrowding, NPC deprivation productivity penalty, NPC death removing Energy, and Reset", function()
+	local sh = ShelterLogic.New(Config)
+	local reg = SurvivorRegistry.New()
+	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
+	local human = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local _, comp = SurvivorRegistry.LockMatchComposition(reg, 1, Config)
+	ShelterLogic.UnlockRoom(sh, "blocked_room")
+	SurvivorRegistry.SpawnCandidate(reg, 1, Config)
+	local recOk, _, sam = SurvivorRegistry.AcceptCandidate(reg, "101", sh, ShelterLogic, Config)
+	assertEq(recOk, true, "recruited 2nd NPC")
+
+	-- Make blocked_room Unusable -> overcrowded (2 NPCs > 1 cap), existing NPCs NOT deleted
+	ShelterLogic.SetRoomCondition(sh, "blocked_room", "Unusable")
+	local st = SurvivorRegistry.GetRecruitmentStatus(reg, sh, ShelterLogic, Config)
+	assertEq(st.IsOvercrowded, true, "overcrowding reported")
+	assertEq(st.LivingNpcs, 2, "existing NPCs preserved (never silently deleted)")
+
+	-- Day 1 boundary: Human fed/watered, Companion misses Food & Water -> productivity drops 4E -> 2E
+	SurvivalLogic.ConsumeFood(human.Survival, Config.Survival)
+	SurvivalLogic.ConsumeWater(human.Survival, Config.Survival)
+	SurvivorRegistry.ResolveDailyBoundary(reg, Config)
+	assertEq((comp :: any).Survival.IsAlive, true, "companion alive after 1 missed day")
+	assertEq((comp :: any).MaxEnergy, 2, "hungry+thirsty companion reduced from 4E -> 2E")
+
+	-- Day 2 boundary: Companion misses again -> dies & contributes 0E
+	SurvivalLogic.ConsumeFood(human.Survival, Config.Survival)
+	SurvivalLogic.ConsumeWater(human.Survival, Config.Survival)
+	SurvivorRegistry.ResolveDailyBoundary(reg, Config)
+	assertEq((comp :: any).Survival.IsAlive, false, "companion died after 2 consecutive missed days")
+	assertEq((comp :: any).RemainingEnergy, 0, "dead NPC contributes 0 Energy")
+	assertEq((comp :: any).BehaviorState, "Dead", "dead NPC BehaviorState = Dead")
+
+	-- Reset cleanly removes NPCs and restores human Energy
+	SurvivorRegistry.Reset(reg, Config)
+	assertEq(SurvivorRegistry.GetLivingNpcCount(reg), 0, "Reset clears NPCs")
+	assertEq(reg.CompositionLocked, false, "Reset unlocks match composition")
+	assertEq(human.RemainingEnergy, 4, "Reset restores human Energy to 4E")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

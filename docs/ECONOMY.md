@@ -40,4 +40,26 @@ Generated from [survival_economy.py](file:///C:/Users/Juan/.gemini/antigravity/s
 3. **NPC Recruitment Upkeep (`0.4.0+`)**: Each recruited NPC adds `+1F / +1W` per day. An NPC must generate > `1F + 1W` equivalent value per day (via labor, production, or expeditions) to avoid accelerating starvation.
 4. **Hypothetical Production Break-Even (`0.5.0+`, Not Yet Implemented)**: A Water Collector yielding `2W/day` or Agriculture yielding `2F/day` stabilizes 2 survivors permanently and is essential for 4-player + NPC parties in `0.7.0`.
 
-*Note: All costs and capacities remain provisional until `0.5.0` Construction, `0.6.0` Expeditions/Trading, and `0.7.0` 7-Day Survival are playtested together. No artificial daily free-supply replenishment is used.*
+## 5. Daily Energy, Productivity & Recruitment Tradeoffs (Version 0.4.0)
+- **Provisional Energy Baseline**: `4` Energy points per healthy survivor per day (`Config.Energy.BaseDailyEnergy = 4`).
+- **Deprivation & Injury Modifiers (Provisional)**: `1` missed food day (`-1E`), `1` missed water day (`-1E`), injury `<70%` HP (`-1E`), clamped to min `1E` while alive; `0E` when dead.
+- **Implemented 0.4.0 Labor Sinks**:
+  - `general_storage_expansion`: `2E` (`1E` with a `Carpenter` contributor)
+  - `blocked_room_unlock`: `3E` (`2E` with a `Carpenter` contributor)
+  - Shelter room maintenance/repair: `1E` (`Mechanic` efficiency modifier ready; skips wood cost on `Damaged` maintenance when applicable or reduces effort)
+- **7-Day Recruitment & Energy Tradeoffs** (newly recruited NPC joins with `2E` on join day and requires `1F + 1W` at dusk):
+
+| Strategy / Composition | 7-Day Energy | 7-Day Upkeep (F/W) | Efficiency (`E` per `1F+1W`) |
+|---|---|---|---|
+| Solo (1H + 1 Companion, no recruit) | 56E | 14 / 14 | 4.00E |
+| Solo + Recruit 1 NPC on Day 2 | 78E | 20 / 20 | 3.90E |
+| 2 Humans (no recruits) | 56E | 14 / 14 | 4.00E |
+| 2 Humans + Recruit 1 NPC on Day 2 | 78E | 20 / 20 | 3.90E |
+| 2 Humans + Recruit 1 NPC on Day 4 | 70E | 18 / 18 | 3.89E |
+| 2 Humans + Day 2 Recruit (Deprived `-1E` avg) | 59E | 20 / 20 | 2.95E (-24% yield) |
+
+- **Takeaways**:
+  - Recruiting an NPC adds `+22E` over Days 2–7 for `+6F / +6W` upkeep. In `0.4.0`, that labor handles upgrades/maintenance and frees human players; in `0.5.0`–`0.6.0` (hypothetical), recruiting early is beneficial only if the extra/freed `4E/day` yields `> 1F + 1W/day` via production or expeditions.
+  - Letting survivors become hungry or thirsty cuts Energy output by `25–50%` while upkeep remains `1F + 1W`, creating a downward spiral — keeping fewer healthy survivors is strictly more efficient than starving an overcrowded roster.
+
+*Note: All costs, capacities, and Energy modifiers remain provisional until `0.5.0` Construction, `0.6.0` Expeditions/Trading, and `0.7.0` 7-Day Survival are playtested together. No artificial daily free-supply replenishment is used.*

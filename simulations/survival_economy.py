@@ -193,6 +193,64 @@ def main() -> None:
     for title, note in strategies:
         print(f"- {title}: {note}")
 
+    # 5. Version 0.4.0: Daily Energy, Productivity Modifiers & Recruitment Tradeoffs
+    print("\n=== 5. ENERGY BUDGET, DEPRIVATION PRODUCTIVITY & RECRUITMENT TRADEOFFS (0.4.0) ===")
+    base_energy = 4  # Provisional: 4 Energy per healthy survivor per day
+    print(f"Healthy survivor daily Energy: {base_energy}")
+    print(
+        "Productivity modifiers (provisional): "
+        "Hungry (1 missed food) = -1E -> 3E/day | "
+        "Thirsty (1 missed water) = -1E -> 3E/day | "
+        "Hungry+Thirsty = -2E -> 2E/day | "
+        "Injured (<70% HP) = -1E | Dead = 0E"
+    )
+    print(
+        "Implemented 0.4.0 shelter labor sinks: "
+        "General Storage Expansion = 2E (Carpenter: 1E) | "
+        "Blocked Room Unlock = 3E (Carpenter: 2E) | "
+        "Room Maintenance = 1E (Mechanic: 1E with reduced material/bonus)"
+    )
+
+    # Model recruitment timing for a 2-human party vs Solo (1H+1NPC) over 7 days
+    recruitment_cases = [
+        ("Solo (1H + 1 Companion, no extra recruit)", 1, 1, None),
+        ("Solo + Recruit 1 NPC on Day 2 (after unlock)", 1, 1, 2),
+        ("2 Humans (no recruits)", 2, 0, None),
+        ("2 Humans + Recruit 1 NPC on Day 2", 2, 0, 2),
+        ("2 Humans + Recruit 1 NPC on Day 4", 2, 0, 4),
+        ("2 Humans + Recruit 1 NPC on Day 2 (Hungry/Thirsty -1E avg)", 2, 0, 2),
+    ]
+    for label, humans, start_npcs, recruit_day in recruitment_cases:
+        deprived = "Hungry/Thirsty" in label
+        energy_per_surv = base_energy - 1 if deprived else base_energy
+        total_energy = 0
+        total_food = 0
+        total_water = 0
+        for day in range(1, 8):
+            recruited = 1 if (recruit_day is not None and day >= recruit_day) else 0
+            count = humans + start_npcs + recruited
+            # Newly recruited NPC joins mid-day with 2E on join day, full energy on subsequent days
+            day_energy = (humans + start_npcs) * energy_per_surv
+            if recruited:
+                day_energy += 2 if day == recruit_day else energy_per_surv
+            total_energy += day_energy
+            total_food += count * cfg["daily_food"]
+            total_water += count * cfg["daily_water"]
+        energy_per_ration_pair = total_energy / max(1, total_food)
+        print(
+            f"- {label}: 7d Energy={total_energy}E | 7d Upkeep={total_food}F/{total_water}W | "
+            f"Yield={energy_per_ration_pair:.2f}E per (1F+1W)"
+        )
+
+    print(
+        "\nRecruitment Break-Even Summary: "
+        "1 healthy NPC generates 4E/day for 1F+1W/day (first join day: 2E for 1F+1W). "
+        "In 0.4.0, extra Energy accelerates upgrades/maintenance and frees human players; "
+        "in 0.5.0-0.6.0, recruiting early is sustainable ONLY if the freed/added 4E/day "
+        "produces or scavenges > 1F+1W/day (otherwise Day 2 recruitment accelerates starvation). "
+        "Deprived survivors drop to 2-3E/day while still consuming 1F+1W/day, worsening efficiency by 25-50%."
+    )
+
 
 if __name__ == "__main__":
     main()

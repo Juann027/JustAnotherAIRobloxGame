@@ -8,7 +8,7 @@
 
 local Config = {}
 
-Config.Version = "0.3.0"
+Config.Version = "0.4.0"
 
 -- Inventory
 Config.BackpackCapacity = 8 -- Provisional starting slots per survivor (upgradeable per player later)
@@ -145,7 +145,8 @@ Config.Shelter = {
 			TargetContainerId = "general_crate",
 			MaxLevel = 2,
 			CapacityBonusPerLevel = 4,
-			FutureLaborCost = 2, -- Hook for 0.4.0/0.5.0; provisional immediate completion in 0.3.0
+			LaborCost = 2,
+			FutureLaborCost = 2,
 			Levels = {
 				[1] = {
 					Requirements = {
@@ -172,6 +173,7 @@ Config.Shelter = {
 			TargetContainerId = nil,
 			UnlocksRoomId = "blocked_room",
 			MaxLevel = 1,
+			LaborCost = 3,
 			FutureLaborCost = 3,
 			Levels = {
 				[1] = {
@@ -183,6 +185,80 @@ Config.Shelter = {
 				},
 			},
 		},
+	},
+	MaintenanceLaborCost = 1,
+}
+
+-- Daily Energy / Labor Budget (Version 0.4.0 — NOT sprint stamina, NOT an inventory item)
+Config.Energy = {
+	BaseDailyEnergy = 4, -- Provisional: 4 Energy per healthy survivor per day
+	MissedFoodEnergyPenalty = 1,
+	MissedWaterEnergyPenalty = 1,
+	InjuredHealthRatioThreshold = 0.70,
+	InjuredEnergyPenalty = 1,
+	MinAliveDailyEnergy = 1,
+	NewRecruitFirstDayEnergy = 2, -- Newly recruited NPC joins mid-day with 2E remaining
+}
+
+-- Data-driven Professions (Version 0.4.0 — active modifiers only for currently implemented actions)
+Config.Professions = {
+	Civilian = {
+		Id = "Civilian",
+		DisplayName = "Civilian",
+		Description = "General survivor with standard labor efficiency.",
+		UpgradeEnergyDiscount = 0,
+		MaintenanceSavesMaterialOnDamaged = false,
+	},
+	Carpenter = {
+		Id = "Carpenter",
+		DisplayName = "Carpenter",
+		Description = "Reduces Energy cost by 1 (min 1) on storage expansion and room-unlocking work.",
+		UpgradeEnergyDiscount = 1,
+		MaintenanceSavesMaterialOnDamaged = false,
+	},
+	Mechanic = {
+		Id = "Mechanic",
+		DisplayName = "Mechanic",
+		Description = "Can repair Damaged rooms using 1 Energy and a reusable tool without consuming wood.",
+		UpgradeEnergyDiscount = 0,
+		MaintenanceSavesMaterialOnDamaged = true,
+	},
+	Farmer = {
+		Id = "Farmer",
+		DisplayName = "Farmer",
+		Description = "Future agriculture specialist (production bonus planned for 0.5.0).",
+		UpgradeEnergyDiscount = 0,
+		MaintenanceSavesMaterialOnDamaged = false,
+	},
+	Scavenger = {
+		Id = "Scavenger",
+		DisplayName = "Scavenger",
+		Description = "Future expedition specialist (scavenging bonus planned for 0.6.0).",
+		UpgradeEnergyDiscount = 0,
+		MaintenanceSavesMaterialOnDamaged = false,
+	},
+	Medic = {
+		Id = "Medic",
+		DisplayName = "Medic",
+		Description = "Future medical specialist (injury recovery bonus planned for later milestones).",
+		UpgradeEnergyDiscount = 0,
+		MaintenanceSavesMaterialOnDamaged = false,
+	},
+}
+
+-- Starting Companion & Daytime Recruitment Candidate Pool (Version 0.4.0)
+Config.Recruitment = {
+	SoloCompanion = {
+		Id = "npc_companion_01",
+		DisplayName = "Alex",
+		Profession = "Civilian",
+	},
+	CandidatePool = {
+		{ DisplayName = "Sam", Profession = "Carpenter" },
+		{ DisplayName = "Elena", Profession = "Mechanic" },
+		{ DisplayName = "Marcus", Profession = "Scavenger" },
+		{ DisplayName = "Nora", Profession = "Farmer" },
+		{ DisplayName = "Devon", Profession = "Medic" },
 	},
 }
 

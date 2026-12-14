@@ -23,6 +23,7 @@ local RequestRestartRemote = Remotes:WaitForChild("RequestRestart") :: RemoteEve
 local RequestDevActionRemote = Remotes:WaitForChild("RequestDevAction") :: RemoteEvent
 local RequestInventoryActionRemote = Remotes:WaitForChild("RequestInventoryAction") :: RemoteEvent
 local RequestShelterActionRemote = Remotes:WaitForChild("RequestShelterAction") :: RemoteEvent
+local RequestSurvivorActionRemote = Remotes:WaitForChild("RequestSurvivorAction") :: RemoteEvent
 local ContainerOpenedRemote = Remotes:WaitForChild("ContainerOpened") :: RemoteEvent
 
 -- Clean any existing HUD on respawn/reload
@@ -103,17 +104,19 @@ local phaseLabel = makeLabel(topPanel, "DAY 0 — SUPERMARKET", UDim2.new(1, -16
 local timerLabel = makeLabel(topPanel, "01:00", UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 32), 20, true, Color3.fromRGB(245, 245, 245), Enum.TextXAlignment.Center)
 
 -- 2. TOP LEFT: Survival Status & Quick Ration Buttons
-local survivalPanel = makePanel("SurvivalPanel", UDim2.fromOffset(250, 238), UDim2.fromOffset(12, 12))
+local survivalPanel = makePanel("SurvivalPanel", UDim2.fromOffset(250, 290), UDim2.fromOffset(12, 12))
 makeLabel(survivalPanel, "SURVIVOR STATUS", UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 6), 13, true, Color3.fromRGB(175, 190, 210))
 local hpLabel = makeLabel(survivalPanel, "Health: 100 / 100", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 30), 14, true, Color3.fromRGB(120, 230, 145))
 local staminaLabel = makeLabel(survivalPanel, "Stamina: 100 / 100", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 52), 14, true, Color3.fromRGB(120, 195, 245))
-local foodStatusLabel = makeLabel(survivalPanel, "Food Today: HUNGRY (0 missed)", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 78), 12, false, Color3.fromRGB(245, 210, 130))
-local waterStatusLabel = makeLabel(survivalPanel, "Water Today: THIRSTY (0 missed)", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 98), 12, false, Color3.fromRGB(145, 205, 250))
+local homeEnergyLabel = makeLabel(survivalPanel, "Home Energy: 4 / 4 E", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 74), 13, true, Color3.fromRGB(255, 225, 125))
+local foodStatusLabel = makeLabel(survivalPanel, "Food Today: HUNGRY (0 missed)", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 96), 12, false, Color3.fromRGB(245, 210, 130))
+local waterStatusLabel = makeLabel(survivalPanel, "Water Today: THIRSTY (0 missed)", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 114), 12, false, Color3.fromRGB(145, 205, 250))
 
-local eatButton = makeButton(survivalPanel, "Eat Food (1)", UDim2.fromOffset(112, 30), UDim2.fromOffset(8, 126), Color3.fromRGB(168, 92, 58))
-local drinkButton = makeButton(survivalPanel, "Drink Water (1)", UDim2.fromOffset(112, 30), UDim2.fromOffset(130, 126), Color3.fromRGB(58, 122, 178))
-local toggleStorageBtn = makeButton(survivalPanel, "Inventory & Storage [I]", UDim2.fromOffset(234, 28), UDim2.fromOffset(8, 164), Color3.fromRGB(64, 92, 124))
-local toggleShelterBtn = makeButton(survivalPanel, "Shelter & Upgrades [H]", UDim2.fromOffset(234, 28), UDim2.fromOffset(8, 198), Color3.fromRGB(78, 102, 74))
+local eatButton = makeButton(survivalPanel, "Eat Food (1)", UDim2.fromOffset(112, 28), UDim2.fromOffset(8, 138), Color3.fromRGB(168, 92, 58))
+local drinkButton = makeButton(survivalPanel, "Drink Water (1)", UDim2.fromOffset(112, 28), UDim2.fromOffset(130, 138), Color3.fromRGB(58, 122, 178))
+local toggleStorageBtn = makeButton(survivalPanel, "Inventory & Storage [I]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 174), Color3.fromRGB(64, 92, 124))
+local toggleShelterBtn = makeButton(survivalPanel, "Shelter & Upgrades [H]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 206), Color3.fromRGB(78, 102, 74))
+local toggleSurvivorsBtn = makeButton(survivalPanel, "Survivors & Labor [R]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 238), Color3.fromRGB(108, 86, 62))
 
 -- 3. TOP RIGHT: Backpack Summary & Derived Aggregate Shelter Stock
 local inventoryPanel = makePanel("InventoryPanel", UDim2.fromOffset(276, 260), UDim2.new(1, -12, 0, 12), Vector2.new(1, 0))
@@ -249,6 +252,44 @@ local upgradesListLayout = Instance.new("UIListLayout")
 upgradesListLayout.Padding = UDim.new(0, 6)
 upgradesListLayout.Parent = upgradesScroll
 
+-- 4C. FUNCTIONAL SURVIVORS, LABOR & RECRUITMENT DRAWER (Version 0.4.0 — toggled via [R])
+local survivorsPanel = makePanel("SurvivorsManagementPanel", UDim2.fromOffset(720, 390), UDim2.new(0.5, 0, 0.5, 10), Vector2.new(0.5, 0.5))
+survivorsPanel.BackgroundTransparency = 0.08
+survivorsPanel.Visible = false
+
+makeLabel(survivorsPanel, "SURVIVORS, RATIONS, LABOR & RECRUITMENT (0.4.0 TEST UI)", UDim2.new(1, -80, 0, 24), UDim2.fromOffset(10, 8), 13, true, Color3.fromRGB(255, 215, 145))
+local closeSurvivorsBtn = makeButton(survivorsPanel, "Close", UDim2.fromOffset(60, 24), UDim2.new(1, -70, 0, 8), Color3.fromRGB(120, 52, 52))
+local survivorsMetaLabel = makeLabel(survivorsPanel, "Mode: - | Home Energy: - | Selected Labor: -", UDim2.new(1, -20, 0, 28), UDim2.fromOffset(10, 34), 11, true, Color3.fromRGB(220, 232, 245))
+
+makeLabel(survivorsPanel, "SURVIVOR ROSTER (Select contributors for Shelter Upgrades/Repairs)", UDim2.fromOffset(470, 20), UDim2.fromOffset(10, 66), 11, true, Color3.fromRGB(255, 225, 140))
+local rosterScroll = Instance.new("ScrollingFrame")
+rosterScroll.Size = UDim2.fromOffset(470, 294)
+rosterScroll.Position = UDim2.fromOffset(10, 88)
+rosterScroll.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+rosterScroll.BorderSizePixel = 0
+rosterScroll.ScrollBarThickness = 6
+rosterScroll.CanvasSize = UDim2.fromOffset(0, 0)
+rosterScroll.Parent = survivorsPanel
+addCorner(rosterScroll, 6)
+local rosterListLayout = Instance.new("UIListLayout")
+rosterListLayout.Padding = UDim.new(0, 6)
+rosterListLayout.Parent = rosterScroll
+
+makeLabel(survivorsPanel, "DAYTIME RECRUITMENT (HOST)", UDim2.fromOffset(220, 20), UDim2.fromOffset(490, 66), 11, true, Color3.fromRGB(150, 235, 185))
+local recruitBox = Instance.new("Frame")
+recruitBox.Size = UDim2.fromOffset(220, 294)
+recruitBox.Position = UDim2.fromOffset(490, 88)
+recruitBox.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+recruitBox.BorderSizePixel = 0
+recruitBox.Parent = survivorsPanel
+addCorner(recruitBox, 6)
+
+local recruitOccLabel = makeLabel(recruitBox, "NPC Cap: 0 / 0", UDim2.new(1, -12, 0, 40), UDim2.fromOffset(6, 6), 11, true, Color3.fromRGB(220, 235, 245))
+local candidateLabel = makeLabel(recruitBox, "No candidate waiting.", UDim2.new(1, -12, 0, 60), UDim2.fromOffset(6, 52), 11, false, Color3.fromRGB(245, 225, 165))
+local acceptCandBtn = makeButton(recruitBox, "Accept Survivor", UDim2.fromOffset(204, 28), UDim2.fromOffset(8, 122), Color3.fromRGB(52, 128, 82))
+local refuseCandBtn = makeButton(recruitBox, "Refuse Survivor", UDim2.fromOffset(204, 28), UDim2.fromOffset(8, 156), Color3.fromRGB(132, 62, 58))
+local devSpawnCandBtn = makeButton(recruitBox, "Dev: Spawn Candidate", UDim2.fromOffset(204, 26), UDim2.fromOffset(8, 256), Color3.fromRGB(72, 86, 118))
+
 -- 5. NIGHTTIME THREAT WARNING BANNER
 local threatBanner = makePanel("ThreatBanner", UDim2.fromOffset(520, 56), UDim2.new(0.5, 0, 0, 82), Vector2.new(0.5, 0))
 threatBanner.BackgroundColor3 = Color3.fromRGB(145, 24, 24)
@@ -287,6 +328,22 @@ restartMatchBtn.TextSize = 16
 local latestState: any = nil
 local selectedContainerId = "general_crate"
 local moveTargetContainerId = "food_cabinet"
+local selectedContributors: { [string]: boolean } = {}
+
+local function getSelectedContributorList(): { string }
+	local out = {}
+	if latestState and latestState.Survivors then
+		for _, s in ipairs(latestState.Survivors) do
+			if selectedContributors[s.SurvivorId] and s.Survival and s.Survival.IsAlive then
+				table.insert(out, s.SurvivorId)
+			end
+		end
+	end
+	if #out == 0 and latestState and latestState.LocalSurvivorId then
+		table.insert(out, latestState.LocalSurvivorId)
+	end
+	return out
+end
 
 local SHORT_CONTAINER_NAMES = {
 	general_crate = "General",
@@ -654,7 +711,7 @@ local function renderShelterDrawer()
 
 		makeLabel(
 			row,
-			string.format("%s (Lv %d / %d)", tostring(u.DisplayName), u.CurrentLevel or 0, u.MaxLevel or 1),
+			string.format("%s (Lv %d / %d | %dE Labor)", tostring(u.DisplayName), u.CurrentLevel or 0, u.MaxLevel or 1, u.LaborCost or 0),
 			UDim2.new(1, -10, 0, 18),
 			UDim2.fromOffset(6, 4),
 			11,
@@ -692,10 +749,129 @@ local function renderShelterDrawer()
 			RequestShelterActionRemote:FireServer({
 				Action = "ApplyUpgrade",
 				UpgradeId = u.Id,
+				ContributorIds = getSelectedContributorList(),
 			})
 		end)
 	end
 	upgradesScroll.CanvasSize = UDim2.fromOffset(0, #upgrades * 114)
+end
+
+local function renderSurvivorsDrawer()
+	if not latestState or not survivorsPanel.Visible then
+		return
+	end
+	local sh = latestState.Shelter or {}
+	local rec = sh.Recruitment or {}
+	local occ = rec.Occupancy or sh.Occupancy or {}
+	local homeE = (latestState.TeamEnergy and latestState.TeamEnergy.Home) or { TotalRemainingEnergy = 0, TotalMaxEnergy = 0 }
+	local selList = getSelectedContributorList()
+
+	survivorsMetaLabel.Text = string.format(
+		"Mode: %s  |  Home Energy: %d / %d E  |  Selected Labor Contributors: %d",
+		tostring(rec.MatchMode or "Undecided"),
+		homeE.TotalRemainingEnergy or 0,
+		homeE.TotalMaxEnergy or 0,
+		#selList
+	)
+
+	-- Recruitment box
+	local overStr = if rec.IsOvercrowded then (" [OVERCROWDED +" .. tostring(rec.OvercrowdedBy) .. "]") else ""
+	recruitOccLabel.Text = string.format(
+		"NPCs: %d / %d (Rem Cap: %d)%s",
+		rec.LivingNpcs or 0,
+		occ.TotalNpcCapacity or 0,
+		rec.RemainingNpcCapacity or 0,
+		overStr
+	)
+	recruitOccLabel.TextColor3 = if rec.IsOvercrowded then Color3.fromRGB(255, 120, 110) else Color3.fromRGB(220, 235, 245)
+
+	local cand = rec.PendingCandidate
+	if cand then
+		candidateLabel.Text = string.format("Candidate waiting:\n%s [%s]\nJoins with 2E today.", tostring(cand.DisplayName), tostring(cand.Profession))
+		acceptCandBtn.Visible = true
+		refuseCandBtn.Visible = true
+	else
+		candidateLabel.Text = "No candidate waiting."
+		acceptCandBtn.Visible = false
+		refuseCandBtn.Visible = false
+	end
+	devSpawnCandBtn.Visible = latestState.IsDevAuthorized == true
+
+	-- Roster list
+	clearListChildren(rosterScroll)
+	local roster = latestState.Survivors or {}
+	for _, s in ipairs(roster) do
+		local surv = s.Survival or {}
+		local alive = surv.IsAlive == true
+		local isSel = selectedContributors[s.SurvivorId] == true
+
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -8, 0, 74)
+		row.BackgroundColor3 = if not alive
+			then Color3.fromRGB(50, 28, 30)
+			elseif isSel then Color3.fromRGB(34, 52, 46)
+			else Color3.fromRGB(30, 35, 44)
+		row.BorderSizePixel = 0
+		row.Parent = rosterScroll
+		addCorner(row, 4)
+
+		local title = string.format(
+			"%s [%s | %s]  |  Energy: %d/%dE",
+			tostring(s.DisplayName),
+			tostring(s.SurvivorType),
+			tostring(s.Profession),
+			s.RemainingEnergy or 0,
+			s.MaxEnergy or 0
+		)
+		makeLabel(row, title, UDim2.new(1, -10, 0, 18), UDim2.fromOffset(6, 3), 11, true, if alive then Color3.fromRGB(240, 245, 240) else Color3.fromRGB(255, 125, 125))
+
+		local ate = (surv.FoodConsumedToday or 0) >= 1
+		local drank = (surv.WaterConsumedToday or 0) >= 1
+		local info = string.format(
+			"HP: %d/%d | Food: %s | Water: %s | %s (%s)",
+			math.floor(surv.Health or 0),
+			math.floor(surv.MaxHealth or 100),
+			if ate then "FED" else "HUNGRY",
+			if drank then "HYDR" else "THIRST",
+			tostring(s.Assignment or "Idle"),
+			tostring(s.BehaviorState or "Idle")
+		)
+		makeLabel(row, info, UDim2.new(1, -10, 0, 18), UDim2.fromOffset(6, 22), 10, false, Color3.fromRGB(195, 208, 220))
+
+		if alive then
+			local feedBtn = makeButton(row, "Feed", UDim2.fromOffset(58, 24), UDim2.fromOffset(6, 44), Color3.fromRGB(156, 88, 54))
+			feedBtn.TextSize = 10
+			feedBtn.MouseButton1Click:Connect(function()
+				RequestSurvivorActionRemote:FireServer({ Action = "RationSurvivor", TargetSurvivorId = s.SurvivorId, Category = "Food" })
+			end)
+
+			local waterBtn = makeButton(row, "Water", UDim2.fromOffset(58, 24), UDim2.fromOffset(68, 44), Color3.fromRGB(54, 114, 168))
+			waterBtn.TextSize = 10
+			waterBtn.MouseButton1Click:Connect(function()
+				RequestSurvivorActionRemote:FireServer({ Action = "RationSurvivor", TargetSurvivorId = s.SurvivorId, Category = "Water" })
+			end)
+
+			local selBtn = makeButton(
+				row,
+				if isSel then "Selected" else "Select Labor",
+				UDim2.fromOffset(92, 24),
+				UDim2.fromOffset(130, 44),
+				if isSel then Color3.fromRGB(54, 132, 86) else Color3.fromRGB(68, 78, 98)
+			)
+			selBtn.TextSize = 10
+			selBtn.MouseButton1Click:Connect(function()
+				selectedContributors[s.SurvivorId] = not (selectedContributors[s.SurvivorId] == true)
+				renderSurvivorsDrawer()
+			end)
+
+			local idleBtn = makeButton(row, "Idle", UDim2.fromOffset(52, 24), UDim2.fromOffset(226, 44), Color3.fromRGB(74, 80, 96))
+			idleBtn.TextSize = 10
+			idleBtn.MouseButton1Click:Connect(function()
+				RequestSurvivorActionRemote:FireServer({ Action = "SetAssignment", TargetSurvivorId = s.SurvivorId, Assignment = "Idle" })
+			end)
+		end
+	end
+	rosterScroll.CanvasSize = UDim2.fromOffset(0, #roster * 80)
 end
 
 -- Wire top-level buttons
@@ -707,6 +883,7 @@ drinkButton.MouseButton1Click:Connect(function()
 end)
 toggleStorageBtn.MouseButton1Click:Connect(function()
 	shelterPanel.Visible = false
+	survivorsPanel.Visible = false
 	storagePanel.Visible = not storagePanel.Visible
 	renderStorageDrawer()
 end)
@@ -715,11 +892,30 @@ closeStorageBtn.MouseButton1Click:Connect(function()
 end)
 toggleShelterBtn.MouseButton1Click:Connect(function()
 	storagePanel.Visible = false
+	survivorsPanel.Visible = false
 	shelterPanel.Visible = not shelterPanel.Visible
 	renderShelterDrawer()
 end)
 closeShelterBtn.MouseButton1Click:Connect(function()
 	shelterPanel.Visible = false
+end)
+toggleSurvivorsBtn.MouseButton1Click:Connect(function()
+	storagePanel.Visible = false
+	shelterPanel.Visible = false
+	survivorsPanel.Visible = not survivorsPanel.Visible
+	renderSurvivorsDrawer()
+end)
+closeSurvivorsBtn.MouseButton1Click:Connect(function()
+	survivorsPanel.Visible = false
+end)
+acceptCandBtn.MouseButton1Click:Connect(function()
+	RequestSurvivorActionRemote:FireServer({ Action = "AcceptCandidate" })
+end)
+refuseCandBtn.MouseButton1Click:Connect(function()
+	RequestSurvivorActionRemote:FireServer({ Action = "RefuseCandidate" })
+end)
+devSpawnCandBtn.MouseButton1Click:Connect(function()
+	RequestSurvivorActionRemote:FireServer({ Action = "DevSpawnCandidate" })
 end)
 depositAllBtn.MouseButton1Click:Connect(function()
 	RequestInventoryActionRemote:FireServer({
@@ -785,12 +981,19 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 	if input.KeyCode == Enum.KeyCode.I then
 		shelterPanel.Visible = false
+		survivorsPanel.Visible = false
 		storagePanel.Visible = not storagePanel.Visible
 		renderStorageDrawer()
 	elseif input.KeyCode == Enum.KeyCode.H then
 		storagePanel.Visible = false
+		survivorsPanel.Visible = false
 		shelterPanel.Visible = not shelterPanel.Visible
 		renderShelterDrawer()
+	elseif input.KeyCode == Enum.KeyCode.R then
+		storagePanel.Visible = false
+		shelterPanel.Visible = false
+		survivorsPanel.Visible = not survivorsPanel.Visible
+		renderSurvivorsDrawer()
 	end
 end)
 
@@ -1019,10 +1222,16 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 		endModal.Visible = false
 	end
 
+	local homeE = (state.TeamEnergy and state.TeamEnergy.Home) or { TotalRemainingEnergy = 0, TotalMaxEnergy = 0 }
+	homeEnergyLabel.Text = string.format("Home Energy: %d / %d E", homeE.TotalRemainingEnergy or 0, homeE.TotalMaxEnergy or 0)
+
 	if storagePanel.Visible then
 		renderStorageDrawer()
 	end
 	if shelterPanel.Visible then
 		renderShelterDrawer()
+	end
+	if survivorsPanel.Visible then
+		renderSurvivorsDrawer()
 	end
 end)

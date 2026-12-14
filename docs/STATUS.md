@@ -1,53 +1,56 @@
 # Status and handoff
 
 ## Current milestone
-- **0.3.0 — Shelter Management**: Implemented on branch `phase/0.3.0-shelter-management` (stacked on unmerged PR #2 `phase/0.2.0-resource-management`).
-- Established lightweight project-specific skills in `.agents/skills/` (`game-pipeline`, `survival-economy`, `roblox-systems`, `shelter-design`, `playtest-qa`) and updated `AGENTS.md` as the skill router.
-- Built and ran `simulations/survival_economy.py` against actual `src/` values and documented findings in `docs/ECONOMY.md`.
+- **0.4.0 — Survivors & Labor**: Implemented on branch `phase/0.4.0-survivors-labor` (stacked on unmerged PR #3 `phase/0.3.0-shelter-management`).
+- Extended `simulations/survival_economy.py` with daily Energy generation (4E/healthy survivor/day), deprivation/injury productivity penalties, shelter labor sinks, and recruitment timing tradeoffs; updated `docs/ECONOMY.md`.
 
-## Implemented features (0.3.0)
-- **Shelter Registry & Orthogonal Room State (`src/shared/ShelterLogic.luau`, `src/shared/Config.luau`)**:
-  - Server-authoritative shelter model (`suburban_house_01`) with stable IDs for rooms (`living_room`, `kitchen`, `bedroom`, `blocked_room`), windows, doors, containers, and upgrades.
-  - Orthogonal room state: `IsUnlocked`, `Condition` (`Intact` | `Damaged` | `Unusable`), `IsExposed` (derived from `MatchStateLogic.Windows` as single source of truth), and derived `IsRoomFunctionallyAvailable`.
-  - Room functions: Living Room (`shelter_management`, `host_controls`, `tool_storage`), Kitchen (`food_storage`, `water_storage`, `refrigerator`, `rationing`), Bedroom (`occupancy`, `resting_future`, `weapon_storage`), Blocked Room (`expansion_capacity`, `future_workspace`).
-- **Room-Gated Storage & Reservation Policy (`src/shared/InventoryLogic.luau`, `src/server/GameManager.server.luau`)**:
-  - Every shelter container is bound to a `RoomId` (`general_crate`, `food_cabinet`, `water_container`, `refrigerator` -> `kitchen`; `tool_storage` -> `living_room`; `weapon_storage` -> `bedroom`).
-  - Unavailable/locked rooms block container access, prompts, rationing, and resource queries without deleting stored items.
-  - Derived `GetShelterOverview()` reports `TotalByCategory`, `AccessibleByCategory`, `ReservedByCategory`, and `InaccessibleByCategory`.
-  - Deterministic reservation commit policy: `CommitReservation` rejects cleanly without destroying items if an allocated container becomes inaccessible.
-  - `SetContainerCapacity` preserves all existing items (capacity reductions never destroy overflow items).
-- **Occupancy & NPC Capacity API (`ShelterLogic.GetOccupancySummary`)**:
-  - Solo starts with `1` companion NPC (`SoloCompanionAllowance = 1`, no expansion required); multiplayer starts with `0` NPCs; `+1` additional NPC per `2` qualifying unlocked rooms beyond configurable `StartingBaselineRoomsForExpansion = 2` (unlocking `blocked_room` immediately grants `+1` additional NPC capacity). Ready for `0.4.0 Survivors & Labor`.
-- **Host Authority & Succession**:
-  - Deterministic host assignment (first joined player) and deterministic succession on host disconnect. Only the host may execute structural upgrades.
-- **Data-Driven Shelter Upgrades (`general_storage_expansion`, `blocked_room_unlock`)**:
-  - Server-defined requirements validated against `simulations/survival_economy.py` and executed via `InventoryLogic` reservations.
-  - `general_storage_expansion` (Lv1: `1 wood_planks + 1 nails_box + 1 reusable tool`; Lv2: `2 wood_planks + 1 metal_scrap + 1 nails_box + 1 reusable tool`) consumes materials, preserves the reusable tool, and expands `general_crate` by `+4` slots per level (`16 -> 20 -> 24`).
-  - `blocked_room_unlock` (`2 wood_planks + 1 metal_scrap + 1 reusable tool`) clears the barricade physically (`WorldBuilder.ApplyBlockedRoomVisual`) and unlocks `blocked_room`.
-- **Maintenance & Security Fixes**:
-  - Authorized condition transitions (`Intact`/`Damaged`/`Unusable`) and repair requirement queries (`GetRoomRepairRequirements`).
-  - Restricted debug reservation remotes (`ReserveMaterialsTest`, `ReleaseReservation`, `CommitReservation`) to authorized devs only; production upgrades use server-defined costs only.
-  - Enforced consistent container proximity + room availability validation in `consumeSpecificEntry` and container actions, plus per-player rate limiting (`RemoteRateLimitSeconds = 0.15`).
-- **Functional Testing HUD (`src/client/HUDController.client.luau`)**:
-  - Added toggleable `[H]` `ShelterManagementPanel` showing Host, Occupancy, Rooms & Conditions (with dev condition/unlock buttons), Server-Defined Upgrades, and `Inaccessible Stock` readout in the top-right HUD.
+## Implemented features (0.4.0)
+- **Unified Survivor Registry (`src/shared/SurvivorRegistry.luau`)**:
+  - Single authoritative source of truth for Human and NPC survivors (`SurvivorId`, `SurvivorType`, `DisplayName`, `Profession`, `Survival` reusing `SurvivalLogic`, `MaxEnergy`, `RemainingEnergy`, `Team` (`Home` | `Expedition`), `Assignment`, `AssignedRoomId`, `Location`, `BehaviorState`).
+  - **Match Composition Lock**: Locked once at Shelter arrival (`DayZero -> Day`). Solo spawns 1 functional companion NPC (`Alex`, Civilian, 4E); Multiplayer (2–4 humans) starts with 0 companion NPCs and never downgrades to Solo on disconnect.
+  - **Rejoin Preservation**: Disconnecting/rejoining preserves a human survivor's survival state and spent `RemainingEnergy` (no fresh Energy exploit).
+- **Daily Energy & Labor System (`Config.Energy`, `SurvivorRegistry.luau`, `ShelterLogic.luau`)**:
+  - Provisional `4E/day` per healthy survivor; hunger (`-1E`), thirst (`-1E`), and injury `<70%` HP (`-1E`) reduce daily Energy (min `1E` alive, `0E` dead).
+  - Derived `TeamEnergy` (`Home` and future `Expedition` pools) computed directly from individual `RemainingEnergy`.
+  - Atomic labor + resource validation on `ShelterLogic.ApplyUpgrade` (`general_storage_expansion`: 2E, `blocked_room_unlock`: 3E) and `ShelterLogic.ApplyRoomMaintenance` (1E). Insufficient Energy rejects cleanly without consuming materials or creating reservations.
+- **Data-Driven Professions (`Config.Professions`)**:
+  - 6 professions (`Civilian`, `Carpenter`, `Mechanic`, `Farmer`, `Scavenger`, `Medic`).
+  - Active modifiers for implemented actions: `Carpenter` reduces upgrade/unlock Energy cost by `1E` (min `1E`); `Mechanic` repairs `Damaged` rooms using `1E` + reusable tool without consuming wood.
+- **Individual Ration Allocation & Nighttime Guard (`GameManager.server.luau`)**:
+  - Players can allocate Food and Water individually to any living Human or NPC survivor from accessible, unreserved item-based shelter containers (preserving unused portions).
+  - Rationing restricted to `Day` and `Sunset` phases (prevents nighttime prepayment of the next day's ration).
+  - Daily boundary resolves once per living survivor (Human and NPC); NPC deprivation reduces Energy, and 2 consecutive missed days kills the NPC (`0E`, `Dead`).
+- **Daytime NPC Recruitment & Overcrowding**:
+  - Integrated with `ShelterLogic.GetOccupancySummary`. Host can accept or refuse daytime candidates (`Sam`, `Elena`, `Marcus`, `Nora`, `Devon`).
+  - Newly recruited NPCs join with `2E` remaining on join day and require `1F + 1W` at dusk.
+  - Rejects recruitment when NPC capacity is full; shrinking capacity reports overcrowding without deleting/killing existing NPCs.
+- **Dynamic NPC World Placeholders & Functional HUD (`WorldBuilder.luau`, `HUDController.client.luau`)**:
+  - Replaced static decorative `SoloCompanionPlaceholder` with dynamic `ShelterNPCs` models reflecting live NPC name, profession, remaining Energy, room location, behavior state, and dead state.
+  - Added toggleable `[R]` `SurvivorsManagementPanel` exposing the unified roster (`Feed`, `Water`, `Select Labor`, `Idle`), Home Energy, recruitment candidate (`Accept` / `Refuse` / dev spawn), overcrowding status, and contributor selection wired into `[H]` Shelter Upgrades.
 
 ## Verification & test results
-- **Economy simulation (Python 3)**: `simulations/survival_economy.py` executed against live `src/` files — validated Day 0 Supermarket exact supply (`8F / 8W / 4 Luxury / 4 Materials / 2 Tools / 2 Weapons`), 7-day group deficits, and Day 1 achievability of `general_storage_expansion` Lv1.
-- **Automated Luau logic tests (Lune 0.11.2)**: `lune run tests/run_tests.luau` — **13 passed, 0 failed** (covers orthogonal room states, night exposure gating, room-gated containers & reservation commit conservation, capacity preservation, occupancy calculations, host authority & succession, storage upgrade material consumption + tool preservation, reset, plus all 0.2.0 & 0.1.0 regressions).
-- **Luau syntax compilation**: **10/10 `.luau` files compiled cleanly**.
-- **Rojo build (Rojo 7.7.1)**: `rojo build default.project.json -o build/shelter-management.rbxl` — **succeeded (`75,966` bytes)**.
+- **Economy simulation (Python 3)**: `python3 simulations/survival_economy.py` executed cleanly against live `src/` constants.
+- **Automated Luau tests (Lune 0.11.2)**: `lune run tests/run_tests.luau` — **16 passed, 0 failed** (covers Solo vs Multiplayer lock, disconnect/rejoin Energy preservation, NPC labor upgrades, insufficient Energy atomicity, Carpenter discount, recruitment capacity rejection, overcrowding, NPC deprivation & death removing Energy, clean reset, plus all 0.3.0/0.2.0/0.1.0 regressions).
+- **Luau syntax compilation**: **11/11 `.luau` files compiled cleanly**.
+- **Rojo build (Rojo 7.7.1)**: `rojo build default.project.json -o build/survivors-labor.rbxl` — **succeeded (`91,971` bytes)**.
 - **Live Roblox Studio single-client acceptance test (via MCP)**:
-  - Loaded all 0.3.0 scripts into open place `JustAnotherAIRobloxGame` (`placeId: 91910920978801`), started Play mode, and verified **zero game script errors**.
-  - Exercised end-to-end live flow through real ProximityPrompts & remotes: collected `4` items (`wood_planks`, `nails_box`, `toolbox`, `canned_beans`), skipped to Shelter, deposited into `tool_storage` and `food_cabinet`, applied `general_storage_expansion` Lv1 (`general_crate` capacity `16 -> 20`, Materials `2 -> 0`, Tools `1 -> 1`), set Kitchen to `Unusable` (`InaccFood = 1`, `AccFood = 0`, `ContainerPrompt.Enabled = false`), restored Kitchen to `Intact` (`AccFood = 1`, zero items lost), captured live screenshot of `ShelterManagementPanel`, and verified `RequestRestart` reset Phase to `DayZero` and `general_crate.Capacity` back to `16`.
-- **Live 2-client Studio Local Server test**: **Not executed** (Roblox Studio MCP supports single-client Play mode only; 2-player concurrency, non-host rejection, and host succession are verified in automated Lune tests).
+  - Loaded all `0.4.0` scripts into open place `JustAnotherAIRobloxGame` (`placeId: 91910920978801`) and exercised the full end-to-end flow via real `ProximityPrompt`s and remotes:
+    - Collected Food, Water, Materials, and `toolbox` in Supermarket -> transitioned to `Day 1 — Shelter` (`Mode=Solo`, `InitNPCs=1`, `InitHomeE=8`).
+    - Deposited into containers and individually fed/watered Human and Companion NPC.
+    - Assigned Companion NPC to `general_storage_expansion` Lv1 (`general_crate`: `16 -> 20`, Companion Energy: `4E -> 2E`, reusable `toolbox` preserved).
+    - Attempted `blocked_room_unlock` (`3E`) with only Companion (`2E` left) -> rejected cleanly with Materials untouched (`2 -> 2`).
+    - Unlocked `blocked_room`, accepted waiting candidate `Sam [Carpenter]` (`LivingNpcs=2`), spawned another candidate (`Elena [Mechanic]`) and verified `AcceptCandidate` rejected while capacity full (`2/2`).
+    - Simulated daily boundary (`SimulateDayBoundary`) -> unfed/unwatered `Sam` dropped to `2E` productivity; verified `RequestRestart` reset Phase to `DayZero`, `LivingNpcs=0`, `HomeEnergy=4E`.
+    - Captured live screenshot of `SurvivorsManagementPanel` + 3D NPC placeholder.
+- **Live 2-client Studio Local Server test**: **Not executed** (Roblox Studio MCP supports single-client Play mode only; Multiplayer lock, disconnect persistence, non-host rejection, and concurrent access are verified in automated Lune tests).
 
 ## Remaining limitations
-- Live 2-client Roblox Studio Local Server playtest (multi-client host authority, host disconnect succession, and concurrent shelter/container UI) should be run manually by the owner.
+- Live 2-client Roblox Studio Local Server playtest (Multiplayer 0-companion start, multi-client labor/rationing UI, and disconnect/rejoin) should be run manually by the owner.
 - Changes synced to the open Studio place (`JustAnotherAIRobloxGame`) remain local in Studio until the owner saves/publishes to Roblox.
-- Provisional immediate completion of `general_storage_expansion` will integrate with Energy/labor in `0.4.0`–`0.5.0`.
+- NPC placeholders move cleanly between room anchors rather than using full NavMesh pathfinding/animations (deliberately minimal per responsibility boundary).
 
-## Dependencies satisfied for 0.4.0 — Survivors & Labor
-- **Satisfied**: `ShelterLogic.GetOccupancySummary` provides human count, solo companion allowance, qualifying unlocked rooms, and additional NPC capacity; room functions (`living_room`, `kitchen`, `bedroom`, `blocked_room`), orthogonal room availability, `ItemCatalog` tags, and `InventoryLogic` reservations are all live and tested.
+## Readiness for 0.5.0 — Construction & Production
+- **Ready**: `0.5.0 Construction & Production` can safely build directly on unified `SurvivorRegistry` (Home Energy pool, professions, assignments), `ShelterLogic` (rooms, conditions, host authority, upgrades), and `InventoryLogic` (item stacks, room-gated containers, reservations).
 
 ## Next step
-Owner reviews and approves PR #1 (`0.1.0`), PR #2 (`0.2.0`), and PR #3 (`0.3.0`), optionally runs a 2-client Studio Local Server test, and approves merging before starting **0.4.0 — Survivors & Labor**.
+Owner reviews and approves PR #1 (`0.1.0`), PR #2 (`0.2.0`), PR #3 (`0.3.0`), and PR #4 (`0.4.0`), optionally runs a 2-client Studio Local Server test, and approves merging before starting **0.5.0 — Construction & Production**.
