@@ -41,12 +41,14 @@ export type BuiltWorld = {
 	ShelterSpawns: { CFrame },
 	PickupsFolder: Folder,
 	DroppedItemsFolder: Folder,
+	NPCsFolder: Folder,
+	ShelterOrigin: Vector3,
 	Containers: { [string]: ContainerRig },
-	StoragePrompt: ProximityPrompt, -- Kept for compatibility (points to general_crate)
+	StoragePrompt: ProximityPrompt,
 	Windows: { [string]: WindowRig },
 	BlockedRoomBarrierParts: { BasePart },
 	BlockedRoomLabel: TextLabel,
-	SoloCompanionModel: Model,
+	SoloCompanionModel: Model?, -- Legacy field kept optional for compatibility
 }
 
 local function makePart(props: {
@@ -694,7 +696,92 @@ function WorldBuilder.ApplyBlockedRoomVisual(world: BuiltWorld, isUnlocked: bool
 	end
 end
 
-local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model, { BasePart }, TextLabel)
+local ROOM_NPC_ANCHORS: { [string]: Vector3 } = {
+	living_room = Vector3.new(-6, 3.6, 5),
+	kitchen = Vector3.new(8, 3.6, 12),
+	bedroom = Vector3.new(-10, 3.6, -10),
+	blocked_room = Vector3.new(12, 3.6, -10),
+}
+
+function WorldBuilder.SyncNPCVisuals(world: BuiltWorld, npcRecords: { any })
+	local activeIds: { [string]: boolean } = {}
+	local roomOffsets: { [string]: number } = {}
+
+	for _, rec in ipairs(npcRecords) do
+		activeIds[rec.SurvivorId] = true
+		local roomKey = if ROOM_NPC_ANCHORS[rec.Location] then rec.Location else "living_room"
+		local idxInRoom = roomOffsets[roomKey] or 0
+		roomOffsets[roomKey] = idxInRoom + 1
+
+		local baseAnchor = ROOM_NPC_ANCHORS[roomKey]
+		local pos = world.ShelterOrigin + baseAnchor + Vector3.new(idxInRoom * 3.0, 0, 0)
+
+		local model = world.NPCsFolder:FindFirstChild(rec.SurvivorId) :: Model?
+		if not model then
+			model = Instance.new("Model")
+			model.Name = rec.SurvivorId
+			model.Parent = world.NPCsFolder
+
+			local torso = makePart({
+				Name = "Torso",
+				Size = Vector3.new(2, 3, 1),
+				CFrame = CFrame.new(pos),
+				Color = Color3.fromRGB(120, 134, 150),
+				Parent = model,
+			})
+			makePart({
+				Name = "Head",
+				Size = Vector3.new(1.4, 1.4, 1.4),
+				CFrame = CFrame.new(pos + Vector3.new(0, 2.3, 0)),
+				Color = Color3.fromRGB(186, 172, 156),
+				Parent = model,
+			})
+			addLabel(torso, rec.DisplayName, 3.8, Color3.fromRGB(190, 225, 245), UDim2.fromOffset(195, 48))
+		end
+
+		local torso = model:FindFirstChild("Torso") :: BasePart?
+		local head = model:FindFirstChild("Head") :: BasePart?
+		if torso and head then
+			if rec.Survival.IsAlive then
+				torso.CFrame = CFrame.new(pos)
+				torso.Color = Color3.fromRGB(120, 134, 150)
+				head.CFrame = CFrame.new(pos + Vector3.new(0, 2.3, 0))
+			else
+				-- Visual indicator for dead NPC
+				torso.CFrame = CFrame.new(pos - Vector3.new(0, 1.4, 0)) * CFrame.Angles(math.rad(90), 0, 0)
+				torso.Color = Color3.fromRGB(75, 58, 58)
+				head.CFrame = CFrame.new(pos + Vector3.new(0, -1.4, -2.0))
+			end
+			local bb = torso:FindFirstChild("WorldLabel")
+			local lbl = bb and bb:FindFirstChild("Frame") and bb.Frame:FindFirstChildOfClass("TextLabel")
+			if lbl then
+				if rec.Survival.IsAlive then
+					lbl.Text = string.format(
+						"%s [%s]\n%d/%dE | %s",
+						rec.DisplayName,
+						rec.Profession,
+						rec.RemainingEnergy,
+						rec.MaxEnergy,
+						rec.BehaviorState
+					)
+					lbl.TextColor3 = Color3.fromRGB(190, 230, 250)
+				else
+					lbl.Text = string.format("%s [DEAD]\n(%s)", rec.DisplayName, tostring(rec.Survival.DeathReason or "Perished"))
+					lbl.TextColor3 = Color3.fromRGB(255, 110, 110)
+				end
+			end
+		end
+	end
+
+	-- Remove NPC models no longer in registry (e.g. after match reset)
+	for _, child in ipairs(world.NPCsFolder:GetChildren()) do
+		if not activeIds[child.Name] then
+			child:Destroy()
+		end
+	end
+end
+
+local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model?, { BasePart }, TextLabel)
 	local shFolder = Instance.new("Folder")
 	shFolder.Name = "DayOne_Shelter"
 	shFolder.Parent = root
@@ -1006,25 +1093,8 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 	})
 	addLabel(bed, "BEDROOM", 3.2, Color3.fromRGB(215, 225, 235), UDim2.fromOffset(120, 30))
 
-	-- Solo Companion Placeholder (labeled clearly as placeholder per 0.1.0 scope)
-	local companionModel = Instance.new("Model")
-	companionModel.Name = "SoloCompanionPlaceholder"
-	companionModel.Parent = shFolder
-	local compTorso = makePart({
-		Name = "Torso",
-		Size = Vector3.new(2, 3, 1),
-		CFrame = CFrame.new(origin + Vector3.new(-6, 3.6, 5)),
-		Color = Color3.fromRGB(120, 134, 150),
-		Parent = companionModel,
-	})
-	makePart({
-		Name = "Head",
-		Size = Vector3.new(1.4, 1.4, 1.4),
-		CFrame = CFrame.new(origin + Vector3.new(-6, 5.9, 5)),
-		Color = Color3.fromRGB(186, 172, 156),
-		Parent = companionModel,
-	})
-	addLabel(compTorso, "Solo Companion\n(Placeholder — 0.4.0)", 3.8, Color3.fromRGB(190, 210, 235), UDim2.fromOffset(180, 44))
+	-- NPC placeholder container (populated dynamically by WorldBuilder.SyncNPCVisuals from SurvivorRegistry)
+	local companionModel: Model? = nil
 
 	-- Interactable Windows
 	local windows: { [string]: WindowRig } = {}
@@ -1074,6 +1144,10 @@ function WorldBuilder.BuildAll(): BuiltWorld
 	droppedItemsFolder.Name = "DroppedItems"
 	droppedItemsFolder.Parent = root
 
+	local npcsFolder = Instance.new("Folder")
+	npcsFolder.Name = "ShelterNPCs"
+	npcsFolder.Parent = root
+
 	local smOrigin = Vector3.new(
 		Config.World.SupermarketOrigin.X,
 		Config.World.SupermarketOrigin.Y,
@@ -1094,6 +1168,8 @@ function WorldBuilder.BuildAll(): BuiltWorld
 		ShelterSpawns = shSpawns,
 		PickupsFolder = pickupsFolder,
 		DroppedItemsFolder = droppedItemsFolder,
+		NPCsFolder = npcsFolder,
+		ShelterOrigin = shOrigin,
 		Containers = containers,
 		StoragePrompt = storagePrompt,
 		Windows = windows,

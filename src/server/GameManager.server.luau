@@ -1,10 +1,11 @@
 --!strict
 --[[
 	GameManager.server.luau
-	Server-authoritative game loop for Version 0.3.0 (Shelter Management).
-	Integrates ShelterLogic (room states, exposure, container gating, occupancy,
-	host authority, upgrades, and maintenance) with InventoryLogic, SurvivalLogic,
-	MatchStateLogic, rate limiting, and server-side security validation.
+	Server-authoritative game loop for Version 0.4.0 (Survivors & Labor).
+	Integrates unified SurvivorRegistry (Human + NPC survivors, daily Energy,
+	professions, individual ration allocation, daytime recruitment, match composition
+	lock, and labor assignments) with ShelterLogic, InventoryLogic, SurvivalLogic,
+	and MatchStateLogic.
 ]]
 
 local Players = game:GetService("Players")
@@ -18,6 +19,7 @@ local ItemCatalog = require(Shared:WaitForChild("ItemCatalog"))
 local InventoryLogic = require(Shared:WaitForChild("InventoryLogic"))
 local ShelterLogic = require(Shared:WaitForChild("ShelterLogic"))
 local SurvivalLogic = require(Shared:WaitForChild("SurvivalLogic"))
+local SurvivorRegistry = require(Shared:WaitForChild("SurvivorRegistry"))
 local MatchStateLogic = require(Shared:WaitForChild("MatchStateLogic"))
 
 local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
@@ -48,14 +50,15 @@ local RequestRestartRemote = getOrCreateRemote("RequestRestart")
 local RequestDevActionRemote = getOrCreateRemote("RequestDevAction")
 local RequestInventoryActionRemote = getOrCreateRemote("RequestInventoryAction")
 local RequestShelterActionRemote = getOrCreateRemote("RequestShelterAction")
+local RequestSurvivorActionRemote = getOrCreateRemote("RequestSurvivorAction")
 local ContainerOpenedRemote = getOrCreateRemote("ContainerOpened")
 
--- Authoritative State
+-- Authoritative State (Single Source of Truth)
 local world = WorldBuilder.BuildAll()
 local matchState = MatchStateLogic.New(Config, Config.DefaultDevFastMode)
 local inventoryState = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
 local shelterState = ShelterLogic.New(Config)
-local survivors: { [string]: SurvivalLogic.SurvivorState } = {}
+local survivorRegistry = SurvivorRegistry.New()
 local playerJoinOrder: { string } = {}
 local rateLimitTimestamps: { [string]: number } = {}
 
@@ -63,7 +66,6 @@ local function getPlayerKey(player: Player): string
 	return tostring(player.UserId)
 end
 
--- Per-player remote rate limiter (Section 15)
 local function checkRateLimit(player: Player, channel: string): boolean
 	local now = os.clock()
 	local k = getPlayerKey(player) .. ":" .. channel
@@ -75,7 +77,6 @@ local function checkRateLimit(player: Player, channel: string): boolean
 	return true
 end
 
--- Server-side dev authorization check
 local function isAuthorizedDev(player: Player): boolean
 	if RunService:IsStudio() and Config.Security.AllowDevActionsInStudio then
 		return true
@@ -92,8 +93,8 @@ local function isAuthorizedDev(player: Player): boolean
 end
 
 local function isPlayerAliveAndActive(player: Player): boolean
-	local survivor = survivors[getPlayerKey(player)]
-	if not survivor or not survivor.IsAlive then
+	local rec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
+	if not rec or not rec.Survival.IsAlive then
 		return false
 	end
 	local character = player.Character
@@ -101,10 +102,7 @@ local function isPlayerAliveAndActive(player: Player): boolean
 		return false
 	end
 	local humanoid = character:FindFirstChildOfClass("Humanoid")
-	if not humanoid or humanoid.Health <= 0 then
-		return false
-	end
-	return true
+	return humanoid ~= nil and humanoid.Health > 0
 end
 
 local function notifyPlayer(player: Player, message: string, level: string?)
@@ -125,6 +123,11 @@ local function isInShelterPhase(): boolean
 	return matchState.Phase == Config.Phases.Day
 		or matchState.Phase == Config.Phases.Sunset
 		or matchState.Phase == Config.Phases.Night
+end
+
+-- Rationing allowed during Day and Sunset (NOT Night, preventing accidental prepayment of next day's ration)
+local function isRationingPhase(): boolean
+	return matchState.Phase == Config.Phases.Day or matchState.Phase == Config.Phases.Sunset
 end
 
 local function getContainerAccessFilter(): (string) -> boolean
@@ -176,6 +179,17 @@ local function syncWindowVisuals()
 	end
 end
 
+local function syncNPCVisuals()
+	local npcs = {}
+	for _, id in ipairs(survivorRegistry.SurvivorOrder) do
+		local rec = survivorRegistry.Survivors[id]
+		if rec and rec.SurvivorType == "NPC" then
+			table.insert(npcs, rec)
+		end
+	end
+	WorldBuilder.SyncNPCVisuals(world, npcs)
+end
+
 local function syncShelterVisuals()
 	local blockedRoom = shelterState.Rooms.blocked_room
 	if blockedRoom then
@@ -188,33 +202,20 @@ local function syncShelterVisuals()
 			WorldBuilder.UpdateContainerVisual(rig, container.Capacity, accessible)
 		end
 	end
+	syncNPCVisuals()
 end
 
 local function updateThreatVisuals(elapsedTime: number)
 	for windowId, rig in pairs(world.Windows) do
 		local isTarget = (matchState.Threat.TargetWindowId == windowId)
 		if isTarget and matchState.Threat.Status == "Warning" then
-			local pulse = 1.5 + math.abs(math.sin(elapsedTime * 7)) * 3.0
-			WorldBuilder.SetSilhouetteVisible(rig, true, pulse)
+			WorldBuilder.SetSilhouetteVisible(rig, true, 1.5 + math.abs(math.sin(elapsedTime * 7)) * 3.0)
 		elseif isTarget and matchState.Threat.Status == "KnockingBlocked" then
-			local pulse = 0.4 + math.abs(math.sin(elapsedTime * 5)) * 0.8
-			WorldBuilder.SetSilhouetteVisible(rig, false, pulse)
+			WorldBuilder.SetSilhouetteVisible(rig, false, 0.4 + math.abs(math.sin(elapsedTime * 5)) * 0.8)
 		elseif isTarget and matchState.Threat.Status == "Breached" then
 			WorldBuilder.SetSilhouetteVisible(rig, true, 5.0)
 		else
 			WorldBuilder.SetSilhouetteVisible(rig, false, 0)
-		end
-	end
-end
-
-local function updateSoloCompanionVisibility()
-	local isSolo = #Players:GetPlayers() <= 1
-	for _, descendant in ipairs(world.SoloCompanionModel:GetDescendants()) do
-		if descendant:IsA("BasePart") then
-			descendant.Transparency = if isSolo then 0 else 1
-			descendant.CanCollide = isSolo
-		elseif descendant:IsA("BillboardGui") then
-			descendant.Enabled = isSolo
 		end
 	end
 end
@@ -246,26 +247,15 @@ local function getPlayerRootPart(player: Player): BasePart?
 		return nil
 	end
 	local rootPart = character:FindFirstChild("HumanoidRootPart")
-	if rootPart and rootPart:IsA("BasePart") then
-		return rootPart
-	end
-	return nil
+	return if rootPart and rootPart:IsA("BasePart") then rootPart else nil
 end
 
 local function isWithinDistance(player: Player, targetPosition: Vector3, maxDist: number): boolean
 	local rootPart = getPlayerRootPart(player)
-	if not rootPart then
-		return false
-	end
-	return (rootPart.Position - targetPosition).Magnitude <= maxDist
+	return rootPart ~= nil and (rootPart.Position - targetPosition).Magnitude <= maxDist
 end
 
--- Unified container access validation (Section 10 & Section 15)
-local function validateContainerAccess(
-	player: Player,
-	containerId: string,
-	requireProximity: boolean
-): (boolean, string)
+local function validateContainerAccess(player: Player, containerId: string, requireProximity: boolean): (boolean, string)
 	if not isInShelterPhase() then
 		return false, "Containers are available once you arrive at the shelter."
 	end
@@ -293,8 +283,7 @@ local function teleportPlayerToCurrentArea(player: Player, index: number)
 	local spawnList = if matchState.Phase == Config.Phases.DayZero
 		then world.SupermarketSpawns
 		else world.ShelterSpawns
-	local spawnIndex = ((index - 1) % #spawnList) + 1
-	rootPart.CFrame = spawnList[spawnIndex]
+	rootPart.CFrame = spawnList[((index - 1) % #spawnList) + 1]
 end
 
 local function teleportAllPlayersToCurrentArea()
@@ -326,11 +315,34 @@ local function serializeEntry(entry: InventoryLogic.ItemStack, containerId: stri
 	}
 end
 
+local function buildRosterPayload()
+	local roster = {}
+	for _, sid in ipairs(survivorRegistry.SurvivorOrder) do
+		local rec = survivorRegistry.Survivors[sid]
+		if rec and (rec.SurvivorType == "NPC" or rec.IsPresent) then
+			table.insert(roster, {
+				SurvivorId = rec.SurvivorId,
+				SurvivorType = rec.SurvivorType,
+				UserId = rec.UserId,
+				DisplayName = rec.DisplayName,
+				Profession = rec.Profession,
+				Survival = rec.Survival,
+				MaxEnergy = rec.MaxEnergy,
+				RemainingEnergy = rec.RemainingEnergy,
+				Team = rec.Team,
+				Assignment = rec.Assignment,
+				AssignedRoomId = rec.AssignedRoomId,
+				Location = rec.Location,
+				BehaviorState = rec.BehaviorState,
+			})
+		end
+	end
+	return roster
+end
+
 local function buildShelterPayloadForPlayer(player: Player)
 	local key = getPlayerKey(player)
-	local humanCount = #Players:GetPlayers()
-	local currentNpcCount = if humanCount <= 1 then 1 else 0 -- Solo companion placeholder
-	local occupancy = ShelterLogic.GetOccupancySummary(shelterState, humanCount, currentNpcCount, Config, matchState)
+	local recStatus = SurvivorRegistry.GetRecruitmentStatus(survivorRegistry, shelterState, ShelterLogic, Config, matchState)
 
 	local hostName = "None"
 	if shelterState.HostPlayerKey then
@@ -363,13 +375,13 @@ local function buildShelterPayloadForPlayer(player: Player)
 		end
 	end
 
-	local upgradesList = {}
 	local upgradeIds = {}
 	for uid in pairs(Config.Shelter.Upgrades) do
 		table.insert(upgradeIds, uid)
 	end
 	table.sort(upgradeIds)
 
+	local upgradesList = {}
 	for _, uid in ipairs(upgradeIds) do
 		local def = Config.Shelter.Upgrades[uid]
 		local currentLevel = shelterState.UpgradeLevels[uid] or 0
@@ -393,6 +405,7 @@ local function buildShelterPayloadForPlayer(player: Player)
 			TargetContainerId = def.TargetContainerId,
 			CurrentLevel = currentLevel,
 			MaxLevel = def.MaxLevel,
+			LaborCost = def.LaborCost or def.FutureLaborCost or 0,
 			NextRequirements = nextReqs,
 			CanApply = canOk,
 			StatusReason = statusReason,
@@ -405,7 +418,8 @@ local function buildShelterPayloadForPlayer(player: Player)
 		HostPlayerKey = shelterState.HostPlayerKey,
 		HostName = hostName,
 		IsHost = ShelterLogic.IsHost(shelterState, key),
-		Occupancy = occupancy,
+		Occupancy = recStatus.Occupancy,
+		Recruitment = recStatus,
 		Rooms = roomsList,
 		Upgrades = upgradesList,
 	}
@@ -414,12 +428,7 @@ end
 local function buildStatePayloadForPlayer(player: Player)
 	local key = getPlayerKey(player)
 	local bp = InventoryLogic.EnsurePlayer(inventoryState, key)
-	local survivor = survivors[key]
-	if not survivor then
-		survivor = SurvivalLogic.NewSurvivor(Config.Survival)
-		survivors[key] = survivor
-	end
-
+	local humanRec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
 	local accessFilter = getContainerAccessFilter()
 
 	local bpEntries = {}
@@ -469,10 +478,7 @@ local function buildStatePayloadForPlayer(player: Player)
 			if other ~= player and isPlayerAliveAndActive(other) then
 				local otherRoot = getPlayerRootPart(other)
 				if otherRoot and (otherRoot.Position - myRoot.Position).Magnitude <= Config.Security.MaxPlayerTransferDistance then
-					table.insert(nearbyPlayers, {
-						UserId = other.UserId,
-						Name = other.Name,
-					})
+					table.insert(nearbyPlayers, { UserId = other.UserId, Name = other.Name })
 				end
 			end
 		end
@@ -480,14 +486,12 @@ local function buildStatePayloadForPlayer(player: Player)
 
 	local windowsSummary = {}
 	for id, win in pairs(matchState.Windows) do
-		windowsSummary[id] = {
-			Id = win.Id,
-			RoomName = win.RoomName,
-			State = win.State,
-		}
+		windowsSummary[id] = { Id = win.Id, RoomName = win.RoomName, State = win.State }
 	end
 
 	local overview = InventoryLogic.GetShelterOverview(inventoryState, ItemCatalog, accessFilter)
+	local homeEnergy = SurvivorRegistry.GetTeamEnergySummary(survivorRegistry, "Home")
+	local expeditionEnergy = SurvivorRegistry.GetTeamEnergySummary(survivorRegistry, "Expedition")
 
 	return {
 		Phase = matchState.Phase,
@@ -505,9 +509,15 @@ local function buildStatePayloadForPlayer(player: Player)
 		ShelterOverview = overview,
 		ShelterStock = overview.AccessibleByCategory,
 		Shelter = buildShelterPayloadForPlayer(player),
+		Survivors = buildRosterPayload(),
+		LocalSurvivorId = humanRec.SurvivorId,
+		TeamEnergy = {
+			Home = homeEnergy,
+			Expedition = expeditionEnergy,
+		},
 		Reservations = reservationsList,
 		NearbyPlayers = nearbyPlayers,
-		Survivor = survivor,
+		Survivor = humanRec.Survival,
 		Windows = windowsSummary,
 		ExposedRooms = MatchStateLogic.GetExposedRooms(matchState),
 		Threat = matchState.Threat,
@@ -580,39 +590,46 @@ local function bindPickupPrompts()
 end
 
 local function resolveDailyBoundaryForAll(isSimulated: boolean)
-	local anyAlive = false
-	local totalPlayers = 0
+	local result = SurvivorRegistry.ResolveDailyBoundary(survivorRegistry, Config)
 
 	for _, player in ipairs(Players:GetPlayers()) do
-		totalPlayers += 1
-		local survivor = survivors[getPlayerKey(player)]
-		if survivor then
-			local summary = SurvivalLogic.ResolveDayBoundary(survivor, Config.Survival)
-			applySurvivorToHumanoid(player, survivor)
-			if summary.Died then
-				notifyPlayer(player, "You perished: " .. (summary.DeathReason or "Neglect"), "Danger")
-			elseif summary.MissedFood or summary.MissedWater then
-				local parts = {}
-				if summary.MissedFood then
-					table.insert(parts, "Missed Food (-30% Max HP)")
+		local rec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
+		if rec then
+			applySurvivorToHumanoid(player, rec.Survival)
+			local sum = result.Summaries[rec.SurvivorId]
+			if sum then
+				if sum.Died then
+					notifyPlayer(player, "You perished: " .. (sum.DeathReason or "Neglect"), "Danger")
+				elseif sum.MissedFood or sum.MissedWater then
+					local parts = {}
+					if sum.MissedFood then table.insert(parts, "Missed Food (-30% Max HP, -1E)") end
+					if sum.MissedWater then table.insert(parts, "Missed Water (-40% Max Stamina, -1E)") end
+					notifyPlayer(player, "Daily ration check: " .. table.concat(parts, ", "), "Warning")
+				else
+					notifyPlayer(player, "Daily ration check passed! You are fed and hydrated.", "Success")
 				end
-				if summary.MissedWater then
-					table.insert(parts, "Missed Water (-40% Max Stamina)")
-				end
-				notifyPlayer(player, "Daily ration check: " .. table.concat(parts, ", "), "Warning")
-			else
-				notifyPlayer(player, "Daily ration check passed! You are fed and hydrated.", "Success")
-			end
-			if survivor.IsAlive then
-				anyAlive = true
 			end
 		end
 	end
 
-	if totalPlayers > 0 and not anyAlive and matchState.Phase ~= Config.Phases.MatchEnd then
+	-- Notify about any NPC deaths or deprivation
+	for sid, sum in pairs(result.Summaries) do
+		local rec = SurvivorRegistry.Get(survivorRegistry, sid)
+		if rec and rec.SurvivorType == "NPC" then
+			if sum.Died then
+				notifyAll(string.format("%s (%s) perished: %s", rec.DisplayName, rec.Profession, tostring(sum.DeathReason or "Neglect")), "Danger")
+			elseif sum.MissedFood or sum.MissedWater then
+				notifyAll(string.format("%s missed daily rations (productivity reduced to %dE).", rec.DisplayName, rec.MaxEnergy), "Warning")
+			end
+		end
+	end
+
+	syncNPCVisuals()
+
+	if result.TotalHumans > 0 and not result.AnyHumanAlive and matchState.Phase ~= Config.Phases.MatchEnd then
 		local reason = if isSimulated
-			then "All survivors perished during daily survival check (2 consecutive missed days)."
-			else "All survivors perished from lack of food or water."
+			then "All human survivors perished during daily survival check (2 consecutive missed days)."
+			else "All human survivors perished from lack of food or water."
 		MatchStateLogic.EndMatch(matchState, "Defeat", reason, Config)
 		applyLightingForPhase(Config.Phases.MatchEnd)
 		notifyAll(reason, "Danger")
@@ -624,17 +641,11 @@ local function restartMatch(initiatedBy: Player?)
 	MatchStateLogic.Reset(matchState, Config)
 	InventoryLogic.Reset(inventoryState)
 	ShelterLogic.Reset(shelterState, Config)
+	SurvivorRegistry.Reset(survivorRegistry, Config)
 	world.DroppedItemsFolder:ClearAllChildren()
 
 	for _, player in ipairs(Players:GetPlayers()) do
-		local key = getPlayerKey(player)
-		local survivor = survivors[key]
-		if not survivor then
-			survivor = SurvivalLogic.NewSurvivor(Config.Survival)
-			survivors[key] = survivor
-		else
-			SurvivalLogic.ResetSurvivor(survivor, Config.Survival)
-		end
+		local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, 0)
 		if
 			not player.Character
 			or (
@@ -644,7 +655,7 @@ local function restartMatch(initiatedBy: Player?)
 		then
 			player:LoadCharacter()
 		end
-		applySurvivorToHumanoid(player, survivor)
+		applySurvivorToHumanoid(player, rec.Survival)
 	end
 
 	local smOrigin = Vector3.new(
@@ -660,12 +671,91 @@ local function restartMatch(initiatedBy: Player?)
 	applyLightingForPhase(matchState.Phase)
 	teleportAllPlayersToCurrentArea()
 
-	local who = if initiatedBy then initiatedBy.Name else "Server"
-	notifyAll("Match restarted by " .. who .. "! Day 0 Supermarket collection begins.", "Info")
+	notifyAll("Match restarted by " .. (if initiatedBy then initiatedBy.Name else "Server") .. "! Day 0 Supermarket collection begins.", "Info")
 	broadcastState()
 end
 
--- Bind Shelter Container ProximityPrompts (enforces room availability + proximity)
+-- Helper to feed or hydrate any living survivor (Human or NPC) from a specific or auto-selected accessible container entry
+local function allocateRationToSurvivor(
+	actorPlayer: Player,
+	targetSurvivorId: string,
+	sourceKind: "Backpack" | "Container",
+	sourceId: string,
+	entryId: string,
+	expectedKind: "Food" | "Water",
+	requireContainerProximity: boolean
+)
+	if not isRationingPhase() then
+		notifyPlayer(actorPlayer, "Rations can only be allocated during Day or Sunset (not Night).", "Warning")
+		return
+	end
+	if not isPlayerAliveAndActive(actorPlayer) then
+		return
+	end
+
+	local targetRec = SurvivorRegistry.Get(survivorRegistry, targetSurvivorId)
+	if not targetRec or not targetRec.Survival.IsAlive then
+		notifyPlayer(actorPlayer, "Selected survivor is not alive.", "Warning")
+		return
+	end
+
+	if expectedKind == "Food" and targetRec.Survival.FoodConsumedToday >= Config.Survival.DailyFoodRequirement then
+		notifyPlayer(actorPlayer, targetRec.DisplayName .. " already ate today's food ration.", "Info")
+		return
+	end
+	if expectedKind == "Water" and targetRec.Survival.WaterConsumedToday >= Config.Survival.DailyWaterRequirement then
+		notifyPlayer(actorPlayer, targetRec.DisplayName .. " already drank today's water ration.", "Info")
+		return
+	end
+
+	local actorKey = getPlayerKey(actorPlayer)
+	if sourceKind == "Backpack" then
+		if sourceId ~= actorKey then
+			return
+		end
+	else
+		local accOk, accMsg = validateContainerAccess(actorPlayer, sourceId, requireContainerProximity)
+		if not accOk then
+			notifyPlayer(actorPlayer, accMsg, "Warning")
+			return
+		end
+	end
+
+	local okConsume, consumeMsg = InventoryLogic.ConsumeItemPortion(
+		inventoryState,
+		sourceKind,
+		sourceId,
+		entryId,
+		expectedKind,
+		ItemCatalog
+	)
+	if not okConsume then
+		notifyPlayer(actorPlayer, consumeMsg, "Warning")
+		return
+	end
+
+	local survOk, survMsg
+	if expectedKind == "Food" then
+		survOk, survMsg = SurvivalLogic.ConsumeFood(targetRec.Survival, Config.Survival)
+	else
+		survOk, survMsg = SurvivalLogic.ConsumeWater(targetRec.Survival, Config.Survival)
+	end
+	SurvivorRegistry.RefreshSurvivorEnergyCap(targetRec, Config)
+
+	if targetRec.SurvivorType == "Human" and targetRec.UserId then
+		local targetPlr = Players:GetPlayerByUserId(targetRec.UserId)
+		if targetPlr then
+			applySurvivorToHumanoid(targetPlr, targetRec.Survival)
+		end
+	else
+		syncNPCVisuals()
+	end
+
+	notifyAll(string.format("%s gave %s to %s (%s)", actorPlayer.Name, expectedKind, targetRec.DisplayName, survMsg), if survOk then "Success" else "Warning")
+	broadcastState()
+end
+
+-- Container & Window Prompts
 for containerId, rig in pairs(world.Containers) do
 	rig.Prompt.Triggered:Connect(function(player: Player)
 		local ok, reason = validateContainerAccess(player, containerId, true)
@@ -679,13 +769,9 @@ for containerId, rig in pairs(world.Containers) do
 	end)
 end
 
--- Bind Shelter Window Prompts
 for windowId, rig in pairs(world.Windows) do
 	rig.Prompt.Triggered:Connect(function(player: Player)
-		if not isPlayerAliveAndActive(player) then
-			return
-		end
-		if not isWithinDistance(player, rig.GlassPart.Position, Config.World.MaxInteractDistance) then
+		if not isPlayerAliveAndActive(player) or not isWithinDistance(player, rig.GlassPart.Position, Config.World.MaxInteractDistance) then
 			return
 		end
 		local ok, msg = MatchStateLogic.InteractWindow(matchState, windowId)
@@ -700,117 +786,36 @@ for windowId, rig in pairs(world.Windows) do
 	end)
 end
 
--- Helper to apply Food/Water consumption from a specific entry (Section 15: validates proximity & room availability)
-local function consumeSpecificEntry(
-	player: Player,
-	sourceKind: "Backpack" | "Container",
-	sourceId: string,
-	entryId: string,
-	expectedKind: "Food" | "Water",
-	requireContainerProximity: boolean
-)
-	if not isInShelterPhase() then
-		notifyPlayer(player, "You can consume rations after arriving at the shelter.", "Warning")
-		return
-	end
-	if not isPlayerAliveAndActive(player) then
-		return
-	end
-
-	local key = getPlayerKey(player)
-	local survivor = survivors[key]
-	if not survivor then
-		return
-	end
-
-	if expectedKind == "Food" and survivor.FoodConsumedToday >= Config.Survival.DailyFoodRequirement then
-		notifyPlayer(player, "You already ate today's food ration.", "Info")
-		return
-	end
-	if expectedKind == "Water" and survivor.WaterConsumedToday >= Config.Survival.DailyWaterRequirement then
-		notifyPlayer(player, "You already drank today's water ration.", "Info")
-		return
-	end
-
-	if sourceKind == "Backpack" then
-		if sourceId ~= key then
-			return
-		end
-	else
-		local accOk, accMsg = validateContainerAccess(player, sourceId, requireContainerProximity)
-		if not accOk then
-			notifyPlayer(player, accMsg, "Warning")
-			return
-		end
-	end
-
-	local okConsume, consumeMsg = InventoryLogic.ConsumeItemPortion(
-		inventoryState,
-		sourceKind,
-		sourceId,
-		entryId,
-		expectedKind,
-		ItemCatalog
-	)
-	if not okConsume then
-		notifyPlayer(player, consumeMsg, "Warning")
-		return
-	end
-
-	local survOk, survMsg
-	if expectedKind == "Food" then
-		survOk, survMsg = SurvivalLogic.ConsumeFood(survivor, Config.Survival)
-	else
-		survOk, survMsg = SurvivalLogic.ConsumeWater(survivor, Config.Survival)
-	end
-	applySurvivorToHumanoid(player, survivor)
-	notifyPlayer(player, consumeMsg .. " — " .. survMsg, if survOk then "Success" else "Warning")
-	broadcastState()
-end
-
--- Quick Manual Consumption Remote (respects Kitchen/rationing availability & accessible containers)
+-- Quick Manual Consumption Remote (for local human survivor)
 RequestConsumeRemote.OnServerEvent:Connect(function(player: Player, category: unknown)
-	if not checkRateLimit(player, "Consume") then
+	if not checkRateLimit(player, "Consume") or (category ~= "Food" and category ~= "Water") then
 		return
 	end
-	if category ~= "Food" and category ~= "Water" then
-		return
-	end
-	if not isInShelterPhase() then
-		notifyPlayer(player, "You can consume rations after arriving at the shelter.", "Warning")
+	if not isRationingPhase() then
+		notifyPlayer(player, "Rations can only be consumed during Day or Sunset.", "Warning")
 		return
 	end
 	if not ShelterLogic.IsShelterFunctionAvailable(shelterState, "rationing", matchState) then
 		notifyPlayer(player, "Kitchen rationing is currently unavailable.", "Warning")
 		return
 	end
-	local containerId, entryId = InventoryLogic.FindConsumableInShelter(
-		inventoryState,
-		category,
-		ItemCatalog,
-		getContainerAccessFilter()
-	)
+	local containerId, entryId = InventoryLogic.FindConsumableInShelter(inventoryState, category, ItemCatalog, getContainerAccessFilter())
 	if not containerId or not entryId then
 		notifyPlayer(player, "No accessible " .. category .. " in shelter containers.", "Warning")
 		return
 	end
-	-- Quick HUD button validates room & container availability (proximity checked on direct container consume)
-	consumeSpecificEntry(player, "Container", containerId, entryId, category, false)
+	allocateRationToSurvivor(player, SurvivorRegistry.MakeHumanId(player.UserId), "Container", containerId, entryId, category, false)
 end)
 
--- Unified Validated Inventory Action Remote (Section 15: dev-only reservation debug, room-gated containers, rate limited)
+-- Inventory Action Remote
 RequestInventoryActionRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
-	if not checkRateLimit(player, "Inventory") then
-		return
-	end
-	if typeof(payload) ~= "table" or matchState.Phase == Config.Phases.MatchEnd then
+	if not checkRateLimit(player, "Inventory") or typeof(payload) ~= "table" or matchState.Phase == Config.Phases.MatchEnd then
 		return
 	end
 	if not isPlayerAliveAndActive(player) then
 		notifyPlayer(player, "Dead survivors cannot modify inventory.", "Warning")
 		return
 	end
-
 	local action = (payload :: any).Action
 	if typeof(action) ~= "string" then
 		return
@@ -818,243 +823,136 @@ RequestInventoryActionRemote.OnServerEvent:Connect(function(player: Player, payl
 	local key = getPlayerKey(player)
 
 	if action == "Drop" then
-		local entryId = (payload :: any).EntryId
-		local qty = (payload :: any).Quantity
-		if typeof(entryId) ~= "string" or typeof(qty) ~= "number" then
-			return
-		end
-		local rootPart = getPlayerRootPart(player)
-		if not rootPart then
-			return
-		end
-		local ok, msg, dropped = InventoryLogic.DropFromBackpack(inventoryState, key, entryId, qty, ItemCatalog)
+		local eid, qty = (payload :: any).EntryId, (payload :: any).Quantity
+		if typeof(eid) ~= "string" or typeof(qty) ~= "number" then return end
+		local rp = getPlayerRootPart(player)
+		if not rp then return end
+		local ok, msg, dropped = InventoryLogic.DropFromBackpack(inventoryState, key, eid, qty, ItemCatalog)
 		if ok and dropped then
-			local dropPos = rootPart.Position + rootPart.CFrame.LookVector * Config.Security.MaxDropOffset
-			dropPos = Vector3.new(dropPos.X, math.max(2.0, rootPart.Position.Y - 1.5), dropPos.Z)
-			local part, prompt = WorldBuilder.SpawnDroppedItem(
-				world.DroppedItemsFolder,
-				dropped.DropId,
-				dropped.ItemId,
-				dropped.Quantity,
-				dropped.TopPortions,
-				dropPos
-			)
-			if part and prompt then
-				bindDroppedItemPrompt(part, prompt, dropped.DropId)
-			end
+			local dropPos = rp.Position + rp.CFrame.LookVector * Config.Security.MaxDropOffset
+			dropPos = Vector3.new(dropPos.X, math.max(2.0, rp.Position.Y - 1.5), dropPos.Z)
+			local part, pr = WorldBuilder.SpawnDroppedItem(world.DroppedItemsFolder, dropped.DropId, dropped.ItemId, dropped.Quantity, dropped.TopPortions, dropPos)
+			if part and pr then bindDroppedItemPrompt(part, pr, dropped.DropId) end
 			notifyPlayer(player, msg, "Info")
 			broadcastState()
 		else
 			notifyPlayer(player, msg, "Warning")
 		end
 	elseif action == "Deposit" then
-		local cid = (payload :: any).ContainerId
-		local eid = (payload :: any).EntryId
-		local qty = (payload :: any).Quantity
-		if typeof(cid) ~= "string" or typeof(eid) ~= "string" or typeof(qty) ~= "number" then
-			return
-		end
-		local accOk, accMsg = validateContainerAccess(player, cid, false)
-		if not accOk then
-			notifyPlayer(player, accMsg, "Warning")
-			return
-		end
+		local cid, eid, qty = (payload :: any).ContainerId, (payload :: any).EntryId, (payload :: any).Quantity
+		if typeof(cid) ~= "string" or typeof(eid) ~= "string" or typeof(qty) ~= "number" then return end
+		local aOk, aMsg = validateContainerAccess(player, cid, false)
+		if not aOk then notifyPlayer(player, aMsg, "Warning"); return end
 		local ok, msg = InventoryLogic.TransferBackpackToContainer(inventoryState, key, cid, eid, qty, ItemCatalog)
 		notifyPlayer(player, msg, if ok then "Success" else "Warning")
-		if ok then
-			broadcastState()
-		end
+		if ok then broadcastState() end
 	elseif action == "DepositAll" then
 		local cid = (payload :: any).ContainerId
-		if typeof(cid) ~= "string" then
-			return
-		end
-		local accOk, accMsg = validateContainerAccess(player, cid, false)
-		if not accOk then
-			notifyPlayer(player, accMsg, "Warning")
-			return
-		end
-		local deposited, _, msg = InventoryLogic.DepositAllBackpackToContainer(inventoryState, key, cid, ItemCatalog)
-		notifyPlayer(player, msg, if deposited > 0 then "Success" else "Warning")
-		if deposited > 0 then
-			broadcastState()
-		end
+		if typeof(cid) ~= "string" then return end
+		local aOk, aMsg = validateContainerAccess(player, cid, false)
+		if not aOk then notifyPlayer(player, aMsg, "Warning"); return end
+		local dep, _, msg = InventoryLogic.DepositAllBackpackToContainer(inventoryState, key, cid, ItemCatalog)
+		notifyPlayer(player, msg, if dep > 0 then "Success" else "Warning")
+		if dep > 0 then broadcastState() end
 	elseif action == "Withdraw" then
-		local cid = (payload :: any).ContainerId
-		local eid = (payload :: any).EntryId
-		local qty = (payload :: any).Quantity
-		if typeof(cid) ~= "string" or typeof(eid) ~= "string" or typeof(qty) ~= "number" then
-			return
-		end
-		local accOk, accMsg = validateContainerAccess(player, cid, false)
-		if not accOk then
-			notifyPlayer(player, accMsg, "Warning")
-			return
-		end
+		local cid, eid, qty = (payload :: any).ContainerId, (payload :: any).EntryId, (payload :: any).Quantity
+		if typeof(cid) ~= "string" or typeof(eid) ~= "string" or typeof(qty) ~= "number" then return end
+		local aOk, aMsg = validateContainerAccess(player, cid, false)
+		if not aOk then notifyPlayer(player, aMsg, "Warning"); return end
 		local ok, msg = InventoryLogic.TransferContainerToBackpack(inventoryState, key, cid, eid, qty, ItemCatalog)
 		notifyPlayer(player, msg, if ok then "Success" else "Warning")
-		if ok then
-			broadcastState()
-		end
+		if ok then broadcastState() end
 	elseif action == "TransferContainer" then
-		local fid = (payload :: any).FromContainerId
-		local tid = (payload :: any).ToContainerId
-		local eid = (payload :: any).EntryId
-		local qty = (payload :: any).Quantity
-		if
-			typeof(fid) ~= "string"
-			or typeof(tid) ~= "string"
-			or typeof(eid) ~= "string"
-			or typeof(qty) ~= "number"
-		then
-			return
-		end
+		local fid, tid, eid, qty = (payload :: any).FromContainerId, (payload :: any).ToContainerId, (payload :: any).EntryId, (payload :: any).Quantity
+		if typeof(fid) ~= "string" or typeof(tid) ~= "string" or typeof(eid) ~= "string" or typeof(qty) ~= "number" then return end
 		local fOk, fMsg = validateContainerAccess(player, fid, false)
-		if not fOk then
-			notifyPlayer(player, fMsg, "Warning")
-			return
-		end
+		if not fOk then notifyPlayer(player, fMsg, "Warning"); return end
 		local tOk, tMsg = validateContainerAccess(player, tid, false)
-		if not tOk then
-			notifyPlayer(player, tMsg, "Warning")
-			return
-		end
+		if not tOk then notifyPlayer(player, tMsg, "Warning"); return end
 		local ok, msg = InventoryLogic.TransferContainerToContainer(inventoryState, fid, tid, eid, qty, ItemCatalog)
 		notifyPlayer(player, msg, if ok then "Success" else "Warning")
-		if ok then
-			broadcastState()
-		end
+		if ok then broadcastState() end
 	elseif action == "TransferPlayer" then
-		local tuid = (payload :: any).TargetUserId
-		local eid = (payload :: any).EntryId
-		local qty = (payload :: any).Quantity
-		if typeof(tuid) ~= "number" or typeof(eid) ~= "string" or typeof(qty) ~= "number" then
-			return
-		end
-		local targetPlayer = Players:GetPlayerByUserId(tuid)
-		if not targetPlayer or targetPlayer == player or not isPlayerAliveAndActive(targetPlayer) then
-			notifyPlayer(player, "Target player unavailable.", "Warning")
-			return
-		end
-		local targetRoot = getPlayerRootPart(targetPlayer)
-		if not targetRoot or not isWithinDistance(player, targetRoot.Position, Config.Security.MaxPlayerTransferDistance) then
-			notifyPlayer(player, "Target player is too far away.", "Warning")
-			return
-		end
-		local ok, msg = InventoryLogic.TransferPlayerToPlayer(
-			inventoryState,
-			key,
-			getPlayerKey(targetPlayer),
-			eid,
-			qty,
-			ItemCatalog
-		)
+		local tuid, eid, qty = (payload :: any).TargetUserId, (payload :: any).EntryId, (payload :: any).Quantity
+		if typeof(tuid) ~= "number" or typeof(eid) ~= "string" or typeof(qty) ~= "number" then return end
+		local tp = Players:GetPlayerByUserId(tuid)
+		if not tp or tp == player or not isPlayerAliveAndActive(tp) then notifyPlayer(player, "Target player unavailable.", "Warning"); return end
+		local tr = getPlayerRootPart(tp)
+		if not tr or not isWithinDistance(player, tr.Position, Config.Security.MaxPlayerTransferDistance) then notifyPlayer(player, "Target player is too far away.", "Warning"); return end
+		local ok, msg = InventoryLogic.TransferPlayerToPlayer(inventoryState, key, getPlayerKey(tp), eid, qty, ItemCatalog)
 		if ok then
-			notifyPlayer(player, msg .. " to " .. targetPlayer.Name, "Success")
-			notifyPlayer(targetPlayer, player.Name .. " gave you an item.", "Info")
+			notifyPlayer(player, msg .. " to " .. tp.Name, "Success")
+			notifyPlayer(tp, player.Name .. " gave you an item.", "Info")
 			broadcastState()
 		else
 			notifyPlayer(player, msg, "Warning")
 		end
 	elseif action == "ConsumeEntry" then
-		local sk = (payload :: any).SourceKind
-		local sid = (payload :: any).SourceId
-		local eid = (payload :: any).EntryId
-		local ek = (payload :: any).ExpectedKind
-		if
-			(sk ~= "Backpack" and sk ~= "Container")
-			or typeof(sid) ~= "string"
-			or typeof(eid) ~= "string"
-			or (ek ~= "Food" and ek ~= "Water")
-		then
-			return
-		end
-		-- Enforce container proximity and room availability for direct container consumption (Section 15)
-		consumeSpecificEntry(player, sk, sid, eid, ek, true)
+		local sk, sid, eid, ek = (payload :: any).SourceKind, (payload :: any).SourceId, (payload :: any).EntryId, (payload :: any).ExpectedKind
+		if (sk ~= "Backpack" and sk ~= "Container") or typeof(sid) ~= "string" or typeof(eid) ~= "string" or (ek ~= "Food" and ek ~= "Water") then return end
+		local targetSid = if typeof((payload :: any).TargetSurvivorId) == "string"
+			then (payload :: any).TargetSurvivorId
+			else SurvivorRegistry.MakeHumanId(player.UserId)
+		allocateRationToSurvivor(player, targetSid, sk, sid, eid, ek, true)
 	elseif action == "ReserveMaterialsTest" or action == "ReleaseReservation" or action == "CommitReservation" then
-		-- Section 15 Security Fix: debug reservation operations strictly restricted to authorized devs
 		if not isAuthorizedDev(player) then
 			notifyPlayer(player, "Unauthorized: debug reservation actions require developer authorization.", "Warning")
 			return
 		end
 		if action == "ReserveMaterialsTest" then
-			if not isInShelterPhase() then
-				notifyPlayer(player, "Reservations apply to shelter storage containers.", "Warning")
-				return
-			end
-			local label = tostring((payload :: any).Label or "Dev Test Task")
+			if not isInShelterPhase() then return end
 			local rawReqs = (payload :: any).Requirements
-			if typeof(rawReqs) ~= "table" or #rawReqs == 0 then
-				return
-			end
-			local validatedReqs: { InventoryLogic.ReservationRequirement } = {}
+			if typeof(rawReqs) ~= "table" or #rawReqs == 0 then return end
+			local reqs: { InventoryLogic.ReservationRequirement } = {}
 			for _, r in ipairs(rawReqs) do
 				if typeof(r) == "table" and typeof(r.Quantity) == "number" then
-					table.insert(validatedReqs, {
-						ItemId = if typeof(r.ItemId) == "string" then r.ItemId else nil,
-						Category = if typeof(r.Category) == "string" then r.Category else nil,
-						Tag = if typeof(r.Tag) == "string" then r.Tag else nil,
-						Quantity = r.Quantity,
-						Reusable = r.Reusable == true,
-					})
+					table.insert(reqs, { ItemId = if typeof(r.ItemId) == "string" then r.ItemId else nil, Category = if typeof(r.Category) == "string" then r.Category else nil, Tag = if typeof(r.Tag) == "string" then r.Tag else nil, Quantity = r.Quantity, Reusable = r.Reusable == true })
 				end
 			end
-			if #validatedReqs == 0 then
-				return
-			end
-			local ok, msg = InventoryLogic.ReserveResources(
-				inventoryState,
-				label,
-				validatedReqs,
-				ItemCatalog,
-				getContainerAccessFilter()
-			)
+			if #reqs == 0 then return end
+			local ok, msg = InventoryLogic.ReserveResources(inventoryState, tostring((payload :: any).Label or "Dev Test Task"), reqs, ItemCatalog, getContainerAccessFilter())
 			notifyPlayer(player, msg, if ok then "Success" else "Warning")
-			if ok then
-				broadcastState()
-			end
+			if ok then broadcastState() end
 		elseif action == "ReleaseReservation" then
 			local rid = (payload :: any).ReservationId
-			if typeof(rid) ~= "string" then
-				return
-			end
+			if typeof(rid) ~= "string" then return end
 			local ok, msg = InventoryLogic.ReleaseReservation(inventoryState, rid)
 			notifyPlayer(player, msg, if ok then "Info" else "Warning")
-			if ok then
-				broadcastState()
-			end
+			if ok then broadcastState() end
 		elseif action == "CommitReservation" then
 			local rid = (payload :: any).ReservationId
-			if typeof(rid) ~= "string" then
-				return
-			end
-			local ok, msg = InventoryLogic.CommitReservation(
-				inventoryState,
-				rid,
-				ItemCatalog,
-				getContainerAccessFilter()
-			)
+			if typeof(rid) ~= "string" then return end
+			local ok, msg = InventoryLogic.CommitReservation(inventoryState, rid, ItemCatalog, getContainerAccessFilter())
 			notifyPlayer(player, msg, if ok then "Success" else "Warning")
-			if ok then
-				broadcastState()
-			end
+			if ok then broadcastState() end
 		end
 	end
 end)
 
--- Shelter Management & Upgrades Remote (Version 0.3.0 — server-defined requirements, host-gated)
-RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
-	if not checkRateLimit(player, "Shelter") then
-		return
+-- Shelter Management, Upgrades & Maintenance Remote (with Labor & Energy)
+local function sanitizeContributorIds(player: Player, raw: unknown): { string }
+	if typeof(raw) == "table" and #raw > 0 then
+		local out: { string } = {}
+		for _, v in ipairs(raw :: { any }) do
+			if typeof(v) == "string" then
+				table.insert(out, v)
+			end
+		end
+		if #out > 0 then
+			return out
+		end
 	end
-	if typeof(payload) ~= "table" or matchState.Phase == Config.Phases.MatchEnd then
+	return { SurvivorRegistry.MakeHumanId(player.UserId) }
+end
+
+RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
+	if not checkRateLimit(player, "Shelter") or typeof(payload) ~= "table" or matchState.Phase == Config.Phases.MatchEnd then
 		return
 	end
 	if not isPlayerAliveAndActive(player) then
 		notifyPlayer(player, "Dead survivors cannot manage the shelter.", "Warning")
 		return
 	end
-
 	local action = (payload :: any).Action
 	if typeof(action) ~= "string" then
 		return
@@ -1067,9 +965,8 @@ RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payloa
 			return
 		end
 		local upgradeId = (payload :: any).UpgradeId
-		if typeof(upgradeId) ~= "string" then
-			return
-		end
+		if typeof(upgradeId) ~= "string" then return end
+		local contributors = sanitizeContributorIds(player, (payload :: any).ContributorIds)
 		local ok, msg = ShelterLogic.ApplyUpgrade(
 			shelterState,
 			InventoryLogic,
@@ -1078,7 +975,35 @@ RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payloa
 			key,
 			ItemCatalog,
 			Config,
-			matchState
+			matchState,
+			SurvivorRegistry,
+			survivorRegistry,
+			contributors
+		)
+		if ok then
+			syncShelterVisuals()
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "ApplyMaintenance" then
+		if not isInShelterPhase() then return end
+		local roomId = (payload :: any).RoomId
+		if typeof(roomId) ~= "string" then return end
+		local contributors = sanitizeContributorIds(player, (payload :: any).ContributorIds)
+		local ok, msg = ShelterLogic.ApplyRoomMaintenance(
+			shelterState,
+			InventoryLogic,
+			inventoryState,
+			roomId,
+			key,
+			ItemCatalog,
+			Config,
+			matchState,
+			SurvivorRegistry,
+			survivorRegistry,
+			contributors
 		)
 		if ok then
 			syncShelterVisuals()
@@ -1088,48 +1013,106 @@ RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payloa
 			notifyPlayer(player, msg, "Warning")
 		end
 	elseif action == "DevSetRoomCondition" then
-		if not isAuthorizedDev(player) then
-			notifyPlayer(player, "Unauthorized: room condition simulation is dev-only.", "Warning")
-			return
-		end
-		local roomId = (payload :: any).RoomId
-		local condition = (payload :: any).Condition
-		if typeof(roomId) ~= "string" or typeof(condition) ~= "string" then
-			return
-		end
-		local ok, msg = ShelterLogic.SetRoomCondition(shelterState, roomId, condition)
-		if ok then
-			syncShelterVisuals()
-			notifyAll("[Dev] " .. msg, "Warning")
-			broadcastState()
-		else
-			notifyPlayer(player, msg, "Warning")
-		end
+		if not isAuthorizedDev(player) then notifyPlayer(player, "Unauthorized: dev-only action.", "Warning"); return end
+		local rid, cond = (payload :: any).RoomId, (payload :: any).Condition
+		if typeof(rid) ~= "string" or typeof(cond) ~= "string" then return end
+		local ok, msg = ShelterLogic.SetRoomCondition(shelterState, rid, cond)
+		if ok then syncShelterVisuals(); notifyAll("[Dev] " .. msg, "Warning"); broadcastState()
+		else notifyPlayer(player, msg, "Warning") end
 	elseif action == "DevUnlockRoom" then
-		if not isAuthorizedDev(player) then
-			notifyPlayer(player, "Unauthorized: dev room unlock requires developer authorization.", "Warning")
-			return
-		end
-		local roomId = (payload :: any).RoomId
-		if typeof(roomId) ~= "string" then
-			return
-		end
-		local ok, msg = ShelterLogic.UnlockRoom(shelterState, roomId)
-		if ok then
-			syncShelterVisuals()
-			notifyAll("[Dev] " .. msg, "Success")
-			broadcastState()
-		else
-			notifyPlayer(player, msg, "Warning")
-		end
+		if not isAuthorizedDev(player) then notifyPlayer(player, "Unauthorized: dev-only action.", "Warning"); return end
+		local rid = (payload :: any).RoomId
+		if typeof(rid) ~= "string" then return end
+		local ok, msg = ShelterLogic.UnlockRoom(shelterState, rid)
+		if ok then syncShelterVisuals(); notifyAll("[Dev] " .. msg, "Success"); broadcastState()
+		else notifyPlayer(player, msg, "Warning") end
 	end
 end)
 
--- Restart Remote (Restricted to MatchEnd or Authorized Dev)
-RequestRestartRemote.OnServerEvent:Connect(function(player: Player)
-	if not checkRateLimit(player, "Restart") then
+-- Survivors, Individual Rationing, Labor Assignments & Recruitment Remote (Version 0.4.0)
+RequestSurvivorActionRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
+	if not checkRateLimit(player, "Survivor") or typeof(payload) ~= "table" or matchState.Phase == Config.Phases.MatchEnd then
 		return
 	end
+	if not isPlayerAliveAndActive(player) then
+		notifyPlayer(player, "Dead survivors cannot perform survivor management.", "Warning")
+		return
+	end
+	local action = (payload :: any).Action
+	if typeof(action) ~= "string" then
+		return
+	end
+	local key = getPlayerKey(player)
+
+	if action == "RationSurvivor" then
+		local targetSid = (payload :: any).TargetSurvivorId
+		local category = (payload :: any).Category
+		if typeof(targetSid) ~= "string" or (category ~= "Food" and category ~= "Water") then return end
+		if not isRationingPhase() then
+			notifyPlayer(player, "Rations can only be allocated during Day or Sunset.", "Warning")
+			return
+		end
+		if not ShelterLogic.IsShelterFunctionAvailable(shelterState, "rationing", matchState) then
+			notifyPlayer(player, "Kitchen rationing is currently unavailable.", "Warning")
+			return
+		end
+		local cid, eid = InventoryLogic.FindConsumableInShelter(inventoryState, category, ItemCatalog, getContainerAccessFilter())
+		if not cid or not eid then
+			notifyPlayer(player, "No accessible " .. category .. " in shelter containers.", "Warning")
+			return
+		end
+		allocateRationToSurvivor(player, targetSid, "Container", cid, eid, category, false)
+	elseif action == "SetAssignment" then
+		if not isInShelterPhase() then return end
+		local targetSid = (payload :: any).TargetSurvivorId
+		local assignment = (payload :: any).Assignment
+		local roomId = if typeof((payload :: any).RoomId) == "string" then (payload :: any).RoomId else nil
+		if typeof(targetSid) ~= "string" or typeof(assignment) ~= "string" then return end
+		local ok, msg = SurvivorRegistry.SetAssignment(
+			survivorRegistry,
+			targetSid,
+			assignment,
+			roomId,
+			shelterState,
+			ShelterLogic,
+			matchState
+		)
+		if ok then
+			syncNPCVisuals()
+			notifyAll(msg, "Info")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "AcceptCandidate" then
+		if not isInShelterPhase() then return end
+		local ok, msg = SurvivorRegistry.AcceptCandidate(survivorRegistry, key, shelterState, ShelterLogic, Config, matchState)
+		if ok then
+			syncNPCVisuals()
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "RefuseCandidate" then
+		if not isInShelterPhase() then return end
+		local ok, msg = SurvivorRegistry.RefuseCandidate(survivorRegistry, key, shelterState, ShelterLogic)
+		notifyAll(player.Name .. ": " .. msg, "Info")
+		if ok then broadcastState() end
+	elseif action == "DevSpawnCandidate" then
+		if not isAuthorizedDev(player) then
+			notifyPlayer(player, "Unauthorized: dev candidate spawn is restricted.", "Warning")
+			return
+		end
+		local ok, msg = SurvivorRegistry.SpawnCandidate(survivorRegistry, matchState.DayNumber, Config)
+		notifyAll(msg, if ok then "Info" else "Warning")
+		if ok then broadcastState() end
+	end
+end)
+
+-- Restart & Dev Remotes
+RequestRestartRemote.OnServerEvent:Connect(function(player: Player)
+	if not checkRateLimit(player, "Restart") then return end
 	local allowed = isAuthorizedDev(player)
 		or (matchState.Phase == Config.Phases.MatchEnd and Config.Security.AllowRestartOnMatchEnd)
 	if not allowed then
@@ -1139,19 +1122,13 @@ RequestRestartRemote.OnServerEvent:Connect(function(player: Player)
 	restartMatch(player)
 end)
 
--- Dev Testing Remote (Server-side authorization required)
 RequestDevActionRemote.OnServerEvent:Connect(function(player: Player, action: unknown)
-	if not checkRateLimit(player, "Dev") then
+	if not checkRateLimit(player, "Dev") or not isAuthorizedDev(player) or typeof(action) ~= "string" then
+		if not isAuthorizedDev(player) then
+			notifyPlayer(player, "Unauthorized: developer controls are restricted.", "Warning")
+		end
 		return
 	end
-	if not isAuthorizedDev(player) then
-		notifyPlayer(player, "Unauthorized: developer controls are restricted.", "Warning")
-		return
-	end
-	if typeof(action) ~= "string" then
-		return
-	end
-
 	if action == "ToggleFastMode" then
 		matchState.DevFastMode = not matchState.DevFastMode
 		if matchState.Phase ~= Config.Phases.MatchEnd then
@@ -1159,10 +1136,7 @@ RequestDevActionRemote.OnServerEvent:Connect(function(player: Player, action: un
 			matchState.PhaseTotalDuration = newDur
 			matchState.PhaseTimeRemaining = math.min(matchState.PhaseTimeRemaining, newDur)
 		end
-		notifyAll(
-			"Dev Fast Timers " .. (if matchState.DevFastMode then "ENABLED" else "DISABLED") .. " by " .. player.Name,
-			"Info"
-		)
+		notifyAll("Dev Fast Timers " .. (if matchState.DevFastMode then "ENABLED" else "DISABLED") .. " by " .. player.Name, "Info")
 		broadcastState()
 	elseif action == "SkipPhase" then
 		if matchState.Phase ~= Config.Phases.MatchEnd then
@@ -1178,32 +1152,28 @@ RequestDevActionRemote.OnServerEvent:Connect(function(player: Player, action: un
 	end
 end)
 
--- Player lifecycle with Host Assignment & Deterministic Succession
+-- Player lifecycle (preserves survivor Energy/Survival on rejoin; locks composition at Shelter arrival)
 local function onPlayerAdded(player: Player)
 	local key = getPlayerKey(player)
 	if not table.find(playerJoinOrder, key) then
 		table.insert(playerJoinOrder, key)
 	end
 	ShelterLogic.AssignHostIfNeeded(shelterState, playerJoinOrder)
-
 	InventoryLogic.EnsurePlayer(inventoryState, key)
-	if not survivors[key] then
-		survivors[key] = SurvivalLogic.NewSurvivor(Config.Survival)
-	end
+	local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
+	rec.Location = if matchState.Phase == Config.Phases.DayZero then "Supermarket" else "living_room"
 
 	local function handleCharacter()
 		task.wait(0.1)
-		local s = survivors[key]
-		if s and not s.IsAlive then
-			applySurvivorToHumanoid(player, s)
+		local r = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
+		if r and not r.Survival.IsAlive then
+			applySurvivorToHumanoid(player, r.Survival)
 			broadcastState()
 			return
 		end
-		local playerList = Players:GetPlayers()
-		local idx = table.find(playerList, player) or 1
-		teleportPlayerToCurrentArea(player, idx)
-		if s then
-			applySurvivorToHumanoid(player, s)
+		teleportPlayerToCurrentArea(player, table.find(Players:GetPlayers(), player) or 1)
+		if r then
+			applySurvivorToHumanoid(player, r.Survival)
 		end
 		broadcastState()
 	end
@@ -1212,8 +1182,6 @@ local function onPlayerAdded(player: Player)
 	if player.Character then
 		task.spawn(handleCharacter)
 	end
-
-	updateSoloCompanionVisibility()
 	task.defer(broadcastState)
 end
 
@@ -1229,12 +1197,10 @@ local function onPlayerRemoving(player: Player)
 		notifyAll("Shelter host disconnected — host authority transferred.", "Info")
 	end
 
+	-- Preserve human's survivor & Energy record in case they rejoin mid-match (Section 5 & 14)
+	SurvivorRegistry.MarkHumanDisconnected(survivorRegistry, player.UserId)
 	InventoryLogic.RemovePlayer(inventoryState, key)
-	survivors[key] = nil
-	task.defer(function()
-		updateSoloCompanionVisibility()
-		broadcastState()
-	end)
+	task.defer(broadcastState)
 end
 
 Players.PlayerAdded:Connect(onPlayerAdded)
@@ -1248,9 +1214,8 @@ bindPickupPrompts()
 syncWindowVisuals()
 syncShelterVisuals()
 applyLightingForPhase(matchState.Phase)
-updateSoloCompanionVisibility()
 
--- Main authoritative simulation loop
+-- Main simulation loop
 local syncAccumulator = 0
 local elapsed = 0
 
@@ -1266,40 +1231,53 @@ RunService.Heartbeat:Connect(function(dt: number)
 
 	if events.PhaseChangedTo then
 		applyLightingForPhase(events.PhaseChangedTo)
-		syncShelterVisuals()
 		if events.PhaseChangedTo == Config.Phases.Day then
+			-- Explicit match-start composition lock when arriving at Shelter on Day 1
+			local mode, companion = SurvivorRegistry.LockMatchComposition(
+				survivorRegistry,
+				#Players:GetPlayers(),
+				Config
+			)
+			for _, p in ipairs(Players:GetPlayers()) do
+				local r = SurvivorRegistry.GetByUserId(survivorRegistry, p.UserId)
+				if r then
+					r.Location = "living_room"
+				end
+			end
+			-- Spawn an initial daytime recruitment candidate for legitimate gameplay testing
+			SurvivorRegistry.SpawnCandidate(survivorRegistry, matchState.DayNumber, Config)
 			teleportAllPlayersToCurrentArea()
-			notifyAll(
-				"DAY 1 — SHELTER: Deposit items [I]/[E], manage rooms & upgrades [H], ration food/water, cover windows!",
-				"Info"
-			)
+			syncShelterVisuals()
+			if mode == "Solo" and companion then
+				notifyAll(
+					string.format(
+						"DAY 1 — SHELTER (SOLO): %s joined as your companion (%dE). Press [R] for Survivors & Labor, [H] for Upgrades!",
+						companion.DisplayName,
+						companion.RemainingEnergy
+					),
+					"Info"
+				)
+			else
+				notifyAll(
+					"DAY 1 — SHELTER (CO-OP): Manage survivors [R], storage [I], and upgrades [H]!",
+					"Info"
+				)
+			end
 		elseif events.PhaseChangedTo == Config.Phases.Sunset then
-			notifyAll(
-				"SUNSET: Night is approaching! Cover windows and consume daily rations!",
-				"Warning"
-			)
+			syncShelterVisuals()
+			notifyAll("SUNSET: Cover windows and allocate daily rations [R] before Nightfall!", "Warning")
 		elseif events.PhaseChangedTo == Config.Phases.Night then
-			notifyAll(
-				"NIGHTFALL: Exposed rooms become unusable until covered! Survive until dawn!",
-				"Danger"
-			)
+			syncShelterVisuals()
+			notifyAll("NIGHTFALL: Exposed rooms become unusable until covered! Survive until dawn!", "Danger")
 		end
 		broadcastState()
 	end
 
 	if events.ThreatEvent then
 		if events.ThreatEvent == "WarningStarted" then
-			local roomName = matchState.Threat.TargetRoomName or "a"
-			notifyAll(
-				string.format("WARNING: Knocking and a silhouette at the exposed %s window! Cover it immediately!", roomName),
-				"Danger"
-			)
+			notifyAll(string.format("WARNING: Knocking and a silhouette at the exposed %s window! Cover it immediately!", matchState.Threat.TargetRoomName or "a"), "Danger")
 		elseif events.ThreatEvent == "KnockingBlocked" then
-			local roomName = matchState.Threat.TargetRoomName or "Living Room"
-			notifyAll(
-				string.format("Something is knocking outside the %s window... Your covering is holding!", roomName),
-				"Warning"
-			)
+			notifyAll(string.format("Something is knocking outside the %s window... Your covering is holding!", matchState.Threat.TargetRoomName or "Living Room"), "Warning")
 		elseif events.ThreatEvent == "Repelled" then
 			notifyAll("The knocking fades into the dark. The shelter holds.", "Success")
 		elseif events.ThreatEvent == "Breached" then
