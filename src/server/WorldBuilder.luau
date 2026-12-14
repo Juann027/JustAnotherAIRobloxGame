@@ -25,12 +25,21 @@ export type WindowRig = {
 	WarningLight: PointLight,
 }
 
+export type ContainerRig = {
+	Id: string,
+	DisplayName: string,
+	Part: BasePart,
+	Prompt: ProximityPrompt,
+}
+
 export type BuiltWorld = {
 	RootFolder: Folder,
 	SupermarketSpawns: { CFrame },
 	ShelterSpawns: { CFrame },
 	PickupsFolder: Folder,
-	StoragePrompt: ProximityPrompt,
+	DroppedItemsFolder: Folder,
+	Containers: { [string]: ContainerRig },
+	StoragePrompt: ProximityPrompt, -- Kept for compatibility (points to general_crate)
 	Windows: { [string]: WindowRig },
 	SoloCompanionModel: Model,
 }
@@ -167,7 +176,7 @@ local function buildWallWithOpening(
 	makeSeg(name .. "_Top", openingOffset, openingWidth, openingTop, wallHeight)
 end
 
--- Supermarket pickup layout (predominantly Food and Water)
+-- Supermarket pickup layout (predominantly Food and Water, plus representative Tools, Weapons, Luxury, Materials)
 local SUPERMARKET_SPAWN_PLAN = {
 	-- Shelf 1 (X = -26, east side X = -23.8)
 	{ ItemId = "canned_beans", Pos = Vector3.new(-23.8, 3.8, -16) },
@@ -179,23 +188,23 @@ local SUPERMARKET_SPAWN_PLAN = {
 	{ ItemId = "water_gallon", Pos = Vector3.new(-11.2, 3.8, -8) },
 	{ ItemId = "water_bottle", Pos = Vector3.new(-11.2, 3.8, 0) },
 	{ ItemId = "canned_soup", Pos = Vector3.new(-6.8, 3.8, -14) },
-	{ ItemId = "canned_beans", Pos = Vector3.new(-6.8, 3.8, -5) },
+	{ ItemId = "coffee_tin", Pos = Vector3.new(-6.8, 3.8, -5) },
 	{ ItemId = "chocolate_bar", Pos = Vector3.new(-6.8, 3.8, 4) },
 	-- Shelf 3 (X = 9, west side X = 6.8, east side X = 11.2)
 	{ ItemId = "water_bottle", Pos = Vector3.new(6.8, 3.8, -16) },
 	{ ItemId = "water_gallon", Pos = Vector3.new(6.8, 3.8, -7) },
-	{ ItemId = "water_bottle", Pos = Vector3.new(6.8, 3.8, 2) },
-	{ ItemId = "canned_beans", Pos = Vector3.new(11.2, 3.8, -15) },
+	{ ItemId = "candy_pack", Pos = Vector3.new(6.8, 3.8, 2) },
+	{ ItemId = "wood_planks", Pos = Vector3.new(11.2, 3.8, -15) },
 	{ ItemId = "emergency_ration", Pos = Vector3.new(11.2, 3.8, -6) },
-	{ ItemId = "canned_soup", Pos = Vector3.new(11.2, 3.8, 3) },
+	{ ItemId = "nails_box", Pos = Vector3.new(11.2, 3.8, 3) },
 	-- Shelf 4 (X = 26, west side X = 23.8)
-	{ ItemId = "water_gallon", Pos = Vector3.new(23.8, 3.8, -16) },
-	{ ItemId = "water_bottle", Pos = Vector3.new(23.8, 3.8, -9) },
+	{ ItemId = "metal_scrap", Pos = Vector3.new(23.8, 3.8, -16) },
+	{ ItemId = "wood_planks", Pos = Vector3.new(23.8, 3.8, -9) },
 	{ ItemId = "toolbox", Pos = Vector3.new(23.8, 3.8, -1) },
 	{ ItemId = "baseball_bat", Pos = Vector3.new(23.8, 4.2, 5) },
 	-- Back wall bonus table & checkout area
-	{ ItemId = "toolbox", Pos = Vector3.new(-16, 3.8, -29) },
-	{ ItemId = "baseball_bat", Pos = Vector3.new(16, 4.2, -29) },
+	{ ItemId = "hammer", Pos = Vector3.new(-16, 3.8, -29) },
+	{ ItemId = "kitchen_knife", Pos = Vector3.new(16, 4.0, -29) },
 	{ ItemId = "chocolate_bar", Pos = Vector3.new(-18, 4.2, 19) },
 	{ ItemId = "water_bottle", Pos = Vector3.new(18, 4.5, 19) },
 }
@@ -249,6 +258,66 @@ function WorldBuilder.SpawnSupermarketPickups(pickupsFolder: Folder, origin: Vec
 			prompt.Parent = part
 		end
 	end
+end
+
+function WorldBuilder.SpawnDroppedItem(
+	droppedFolder: Folder,
+	dropId: string,
+	itemId: string,
+	quantity: number,
+	topPortions: number?,
+	worldPosition: Vector3
+): (BasePart?, ProximityPrompt?)
+	local itemDef = ItemCatalog.Get(itemId)
+	if not itemDef then
+		return nil, nil
+	end
+
+	local shape = if itemDef.Shape == "Cylinder" then Enum.PartType.Cylinder else Enum.PartType.Block
+	local sizeVec = Vector3.new(
+		itemDef.PlaceholderSize[1],
+		itemDef.PlaceholderSize[2],
+		itemDef.PlaceholderSize[3]
+	)
+	local cframe = CFrame.new(worldPosition)
+	if shape == Enum.PartType.Cylinder then
+		cframe = cframe * CFrame.Angles(0, 0, math.rad(90))
+		sizeVec = Vector3.new(itemDef.PlaceholderSize[2], itemDef.PlaceholderSize[1], itemDef.PlaceholderSize[3])
+	end
+
+	local part = makePart({
+		Name = dropId,
+		Size = sizeVec,
+		CFrame = cframe,
+		Color = Color3.fromRGB(
+			itemDef.PlaceholderColor[1],
+			itemDef.PlaceholderColor[2],
+			itemDef.PlaceholderColor[3]
+		),
+		Parent = droppedFolder,
+		Shape = shape,
+		CanCollide = false,
+	})
+	part:SetAttribute("DropId", dropId)
+	part:SetAttribute("ItemId", itemDef.Id)
+	part:SetAttribute("AssetKey", itemDef.AssetKey)
+
+	local portionText = if topPortions ~= nil
+		then string.format(" (%d/%d left)", topPortions, itemDef.ResourceUnits)
+		else ""
+	local tag = string.format("%s x%d%s\n[Dropped]", itemDef.DisplayName, quantity, portionText)
+	addLabel(part, tag, 1.8, Color3.fromRGB(255, 232, 160), UDim2.fromOffset(155, 40))
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "PickupDroppedPrompt"
+	prompt.ActionText = "Pick Up"
+	prompt.ObjectText = string.format("%s x%d", itemDef.DisplayName, quantity)
+	prompt.HoldDuration = 0.15
+	prompt.MaxActivationDistance = 10
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = part
+
+	return part, prompt
 end
 
 local function buildSupermarket(root: Folder, origin: Vector3): (Folder, { CFrame })
@@ -593,7 +662,7 @@ function WorldBuilder.SetSilhouetteVisible(rig: WindowRig, visible: boolean, lig
 	rig.WarningLight.Brightness = lightBrightness
 end
 
-local function buildShelter(root: Folder, origin: Vector3): (ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model)
+local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model)
 	local shFolder = Instance.new("Folder")
 	shFolder.Name = "DayOne_Shelter"
 	shFolder.Parent = root
@@ -800,25 +869,96 @@ local function buildShelter(root: Folder, origin: Vector3): (ProximityPrompt, { 
 	})
 	addLabel(kitchenCounter, "KITCHEN", 3.2, Color3.fromRGB(215, 225, 235), UDim2.fromOffset(120, 30))
 
-	-- Shared Resource Storage Crate in Kitchen
-	local storageCrate = makePart({
-		Name = "SharedStorageCrate",
-		Size = Vector3.new(4.2, 3.0, 3.2),
-		CFrame = CFrame.new(origin + Vector3.new(10, 2.6, 8)),
-		Color = Color3.fromRGB(136, 104, 68),
-		Parent = shFolder,
-	})
-	storageCrate:SetAttribute("AssetKey", "prop_shelter_storage_crate")
-	addLabel(storageCrate, "SHARED STORAGE\n(Deposit Supplies Here)", 2.6, Color3.fromRGB(150, 240, 175), UDim2.fromOffset(195, 46))
+	-- Logical Shelter Storage Containers (functional placeholders; final models produced separately)
+	local containerPlacements = {
+		general_crate = {
+			Pos = Vector3.new(10, 2.6, 8),
+			Size = Vector3.new(4.2, 3.0, 3.2),
+			Color = Color3.fromRGB(136, 104, 68),
+			LabelColor = Color3.fromRGB(150, 240, 175),
+		},
+		food_cabinet = {
+			Pos = Vector3.new(20, 3.1, 17.2),
+			Size = Vector3.new(3.6, 4.0, 2.4),
+			Color = Color3.fromRGB(156, 126, 94),
+			LabelColor = Color3.fromRGB(255, 215, 130),
+		},
+		water_container = {
+			Pos = Vector3.new(4.2, 2.8, 17.2),
+			Size = Vector3.new(3.0, 3.4, 2.8),
+			Color = Color3.fromRGB(76, 124, 166),
+			LabelColor = Color3.fromRGB(145, 210, 255),
+		},
+		refrigerator = {
+			Pos = Vector3.new(21.4, 3.8, 3.2),
+			Size = Vector3.new(3.0, 5.4, 3.0),
+			Color = Color3.fromRGB(214, 218, 222),
+			LabelColor = Color3.fromRGB(185, 235, 255),
+		},
+		tool_storage = {
+			Pos = Vector3.new(-3.2, 2.6, 17.4),
+			Size = Vector3.new(3.6, 3.0, 2.4),
+			Color = Color3.fromRGB(142, 74, 72),
+			LabelColor = Color3.fromRGB(255, 190, 150),
+		},
+		weapon_storage = {
+			Pos = Vector3.new(-3.2, 3.1, -17.2),
+			Size = Vector3.new(3.4, 4.0, 2.2),
+			Color = Color3.fromRGB(82, 88, 96),
+			LabelColor = Color3.fromRGB(240, 165, 165),
+		},
+	}
 
-	local storagePrompt = Instance.new("ProximityPrompt")
-	storagePrompt.Name = "DepositPrompt"
-	storagePrompt.ActionText = "Deposit Backpack"
-	storagePrompt.ObjectText = "Shared Shelter Storage"
-	storagePrompt.HoldDuration = 0.2
-	storagePrompt.MaxActivationDistance = 12
-	storagePrompt.RequiresLineOfSight = false
-	storagePrompt.Parent = storageCrate
+	local containers: { [string]: ContainerRig } = {}
+	local defaultStoragePrompt: ProximityPrompt? = nil
+
+	for _, spec in ipairs(Config.Containers) do
+		local place = containerPlacements[spec.Id]
+		if place then
+			local cPart = makePart({
+				Name = "Container_" .. spec.Id,
+				Size = place.Size,
+				CFrame = CFrame.new(origin + place.Pos),
+				Color = place.Color,
+				Parent = shFolder,
+			})
+			cPart:SetAttribute("ContainerId", spec.Id)
+			cPart:SetAttribute("AssetKey", spec.AssetKey)
+
+			local restrictText = if spec.AllowedCategories
+				then table.concat(spec.AllowedCategories, "/")
+				else "All Items"
+			addLabel(
+				cPart,
+				string.format("%s\n[%s | %d slots]", spec.DisplayName, restrictText, spec.Capacity),
+				place.Size.Y / 2 + 1.1,
+				place.LabelColor,
+				UDim2.fromOffset(195, 46)
+			)
+
+			local cPrompt = Instance.new("ProximityPrompt")
+			cPrompt.Name = "ContainerPrompt"
+			cPrompt.ActionText = "Open / Deposit"
+			cPrompt.ObjectText = spec.DisplayName
+			cPrompt.HoldDuration = 0.15
+			cPrompt.MaxActivationDistance = 12
+			cPrompt.RequiresLineOfSight = false
+			cPrompt.Parent = cPart
+
+			containers[spec.Id] = {
+				Id = spec.Id,
+				DisplayName = spec.DisplayName,
+				Part = cPart,
+				Prompt = cPrompt,
+			}
+			if spec.Id == "general_crate" then
+				defaultStoragePrompt = cPrompt
+			end
+		end
+	end
+
+	assert(defaultStoragePrompt ~= nil, "general_crate container must be configured in Config.Containers")
+	local storagePrompt = defaultStoragePrompt :: ProximityPrompt
 
 	-- Bedroom (NW)
 	local bed = makePart({
@@ -881,7 +1021,7 @@ local function buildShelter(root: Folder, origin: Vector3): (ProximityPrompt, { 
 		CFrame.new(origin + Vector3.new(-8, 3.5, 6), origin + Vector3.new(-20, 3.5, 10)),
 	}
 
-	return storagePrompt, windows, spawns, companionModel
+	return containers, storagePrompt, windows, spawns, companionModel
 end
 
 function WorldBuilder.BuildAll(): BuiltWorld
@@ -893,6 +1033,10 @@ function WorldBuilder.BuildAll(): BuiltWorld
 	local root = Instance.new("Folder")
 	root.Name = "VerticalSliceWorld"
 	root.Parent = workspace
+
+	local droppedItemsFolder = Instance.new("Folder")
+	droppedItemsFolder.Name = "DroppedItems"
+	droppedItemsFolder.Parent = root
 
 	local smOrigin = Vector3.new(
 		Config.World.SupermarketOrigin.X,
@@ -906,13 +1050,15 @@ function WorldBuilder.BuildAll(): BuiltWorld
 	)
 
 	local pickupsFolder, smSpawns = buildSupermarket(root, smOrigin)
-	local storagePrompt, windows, shSpawns, soloCompanion = buildShelter(root, shOrigin)
+	local containers, storagePrompt, windows, shSpawns, soloCompanion = buildShelter(root, shOrigin)
 
 	return {
 		RootFolder = root,
 		SupermarketSpawns = smSpawns,
 		ShelterSpawns = shSpawns,
 		PickupsFolder = pickupsFolder,
+		DroppedItemsFolder = droppedItemsFolder,
+		Containers = containers,
 		StoragePrompt = storagePrompt,
 		Windows = windows,
 		SoloCompanionModel = soloCompanion,
