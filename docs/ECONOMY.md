@@ -62,4 +62,18 @@ Generated from [survival_economy.py](file:///C:/Users/Juan/.gemini/antigravity/s
   - Recruiting an NPC adds `+22E` over Days 2–7 for `+6F / +6W` upkeep. In `0.4.0`, that labor handles upgrades/maintenance and frees human players; in `0.5.0`–`0.6.0` (hypothetical), recruiting early is beneficial only if the extra/freed `4E/day` yields `> 1F + 1W/day` via production or expeditions.
   - Letting survivors become hungry or thirsty cuts Energy output by `25–50%` while upkeep remains `1F + 1W`, creating a downward spiral — keeping fewer healthy survivors is strictly more efficient than starving an overcrowded roster.
 
-*Note: All costs, capacities, and Energy modifiers remain provisional until `0.5.0` Construction, `0.6.0` Expeditions/Trading, and `0.7.0` 7-Day Survival are playtested together. No artificial daily free-supply replenishment is used.*
+## 6. Construction, Room Progression & Renewable Production (Version 0.5.0)
+- **Day 0 Supermarket Material Budget**: `2 wood_planks`, `1 metal_scrap`, `1 nails_box`, `2 seed_packet` (added in 0.5.0), `1 toolbox`, `1 hammer`.
+- **Validated 0.5.0 Construction Costs (Provisional)**:
+  - **Garden Lv1** (Exterior): `1 wood_planks + 1 nails_box + tool + 3E` (Day 1 achievable). Planting costs `1 seed_packet + 1 Water + 1E`; 2-day growth cycle yields `2` `fresh_vegetables` (`+1` with `Farmer`, `+1` per garden upgrade level).
+  - **Water Collector Lv1** (Exterior): `1 wood_planks + 1 metal_scrap + tool + 3E` (Day 1 achievable). Collects `2` `collected_water` per collection day up to internal cap `4` (`+2` cap and `+1` yield per upgrade level).
+  - **Room Unlock (Lv0 -> Lv1)**: `2 wood_planks + 1 metal_scrap + tool + 4E` (Day 1 achievable if materials are prioritized, at the cost of delaying Garden/Collector).
+  - **Room Upgrade (Lv1 -> Lv2)**: `2 wood_planks + 1 nails_box + tool + 4E`; **(Lv2 -> Lv3)**: `2 wood_planks + 2 metal_scrap + 2 nails_box + tool + 6E` (intentionally requires `0.6.0` expeditions).
+  - **Window Barricade / Door Reinforcement**: `1 wood_planks + 1 nails_box + tool + 2E`.
+- **7-Day Production Impact (Lv1 Garden + Lv1 Collector, 4 collection days, 0 expeditions)**:
+  - Gross output: `+6F`, `+8W`; Garden irrigation consumes `-3W` -> Net `+6F / +5W`.
+  - **Solo (1H + 1NPC)**: `-1F / -2W` net over 7 days (tight, near self-sustaining).
+  - **2 Humans**: `0F / -1W` net over 7 days (tight, near self-sustaining).
+  - **4 Humans**: `-14F / -15W` net over 7 days (intentionally requires `0.6.0` Expeditions & Trading).
+
+*Note: All costs, capacities, Energy modifiers, and production yields remain provisional until `0.6.0` Expeditions/Trading and `0.7.0` 7-Day Survival are playtested together. No artificial daily free-supply replenishment is used.*

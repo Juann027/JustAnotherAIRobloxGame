@@ -8,7 +8,7 @@ Status: original owner requirements plus explicitly provisional design proposals
 - Lobby with solo/group starts, persistent player XP/currency, cosmetics/shop and potential backpack upgrades.
 - Day 0: vote for starting location; ties choose randomly among tied leaders. Four planned locations. 60 seconds to collect limited backpack inventory amid fleeing NPCs and chaos.
 - Supermarket: high food/water, low/no weapons, low–medium luxury, medium tools. Gun Store: high weapons, little food/luxury/tools. Other locations proposed below.
-- Transition to a partially sealed house on Day 1. Solo starts with one NPC; multiplayer starts without NPCs. Host controls room expansions; one additional NPC per two rooms unlocked (exact counting baseline to validate).
+- Transition to a partially sealed three-floor house on Day 1 (**Ground Floor**, **Upper Floor**, **Basement**, plus **Exterior** production areas). Every room supports individual upgrade progression (Level 0: Locked -> Level 1: Functional -> Level 2: Improved -> Level 3: Advanced). Solo starts with one NPC; multiplayer starts without NPCs. Host controls room expansions; one additional NPC per two rooms unlocked (exact counting baseline to validate).
 - Daily phases: Day / Sunset / Night. Day: ration food/water, allocate work, prepare and undertake expeditions, trade, repair and upgrade shelter. Separate work energy pools for home and expedition teams. Energy is not sprint stamina.
 - Never leave house unattended; NPC may cover it, but a human player must be present within one in-game day. Game over if exceeded.
 - One missed daily meal: reduced max health; one missed daily drink: reduced max stamina. Second consecutive missed day in either category: death. Track separately per survivor.

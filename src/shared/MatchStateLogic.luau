@@ -175,7 +175,9 @@ end
 function MatchStateLogic.SetPhase(state: MatchState, nextPhase: string, config: any)
 	state.Phase = nextPhase
 	if nextPhase == config.Phases.Day then
-		state.DayNumber = 1
+		if state.DayNumber < 1 then
+			state.DayNumber = 1
+		end
 		state.DayBoundaryResolved = false
 	elseif nextPhase == config.Phases.MatchEnd then
 		state.PhaseTimeRemaining = 0

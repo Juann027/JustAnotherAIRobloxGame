@@ -18,7 +18,7 @@ local SurvivorRegistry = {}
 
 export type SurvivorType = "Human" | "NPC"
 export type TeamKind = "Home" | "Expedition"
-export type AssignmentKind = "Idle" | "ShelterMaintenance" | "UpgradeWork" | "RoomUnlockWork"
+export type AssignmentKind = "Idle" | "ShelterMaintenance" | "UpgradeWork" | "RoomUnlockWork" | "ConstructionWork" | "ProductionWork"
 export type BehaviorState = "Idle" | "Assigned" | "Working" | "Resting" | "Unavailable" | "Dead"
 
 export type SurvivorRecord = {
@@ -33,6 +33,7 @@ export type SurvivorRecord = {
 	Team: TeamKind,
 	Assignment: AssignmentKind,
 	AssignedRoomId: string?,
+	ActiveProjectId: string?,
 	Location: string,
 	BehaviorState: BehaviorState,
 	IsPresent: boolean, -- False for disconnected humans (preserved so rejoin never resets Energy/Survival)
@@ -62,6 +63,7 @@ export type SurvivorRegistryState = {
 	PendingCandidate: PendingCandidate?,
 	CandidateCursor: number,
 	NextNpcCounter: number,
+	LastEnergyRenewedDay: number,
 }
 
 local VALID_ASSIGNMENTS: { [string]: boolean } = {
@@ -69,6 +71,8 @@ local VALID_ASSIGNMENTS: { [string]: boolean } = {
 	ShelterMaintenance = true,
 	UpgradeWork = true,
 	RoomUnlockWork = true,
+	ConstructionWork = true,
+	ProductionWork = true,
 }
 
 function SurvivorRegistry.MakeHumanId(userId: number): string
@@ -103,6 +107,7 @@ function SurvivorRegistry.New(): SurvivorRegistryState
 		PendingCandidate = nil,
 		CandidateCursor = 0,
 		NextNpcCounter = 0,
+		LastEnergyRenewedDay = 1,
 	}
 end
 
@@ -273,25 +278,41 @@ function SurvivorRegistry.GetTeamEnergySummary(state: SurvivorRegistryState, tea
 	}
 end
 
-function SurvivorRegistry.ResetDailyEnergy(state: SurvivorRegistryState, config: any)
+-- Renew daily Energy strictly once per new day at Dawn (NEVER during Night!)
+function SurvivorRegistry.RenewDailyEnergyAtDawn(state: SurvivorRegistryState, dayNumber: number, config: any): boolean
+	if dayNumber <= state.LastEnergyRenewedDay then
+		return false
+	end
+	state.LastEnergyRenewedDay = dayNumber
 	for _, rec in pairs(state.Survivors) do
 		if rec.Survival.IsAlive then
 			local maxE = SurvivorRegistry.ComputeMaxDailyEnergy(rec.Survival, config)
 			rec.MaxEnergy = maxE
 			rec.RemainingEnergy = maxE
 			if rec.IsPresent then
-				rec.Assignment = "Idle"
-				rec.AssignedRoomId = nil
-				rec.BehaviorState = "Idle"
+				if rec.ActiveProjectId then
+					rec.BehaviorState = "Assigned"
+				else
+					rec.Assignment = "Idle"
+					rec.AssignedRoomId = nil
+					rec.BehaviorState = "Idle"
+				end
 			end
 		else
 			rec.MaxEnergy = 0
 			rec.RemainingEnergy = 0
 			rec.Assignment = "Idle"
 			rec.AssignedRoomId = nil
+			rec.ActiveProjectId = nil
 			rec.BehaviorState = "Dead"
 		end
 	end
+	return true
+end
+
+-- Legacy alias kept for compatibility (delegates to dawn renewal)
+function SurvivorRegistry.ResetDailyEnergy(state: SurvivorRegistryState, config: any)
+	SurvivorRegistry.RenewDailyEnergyAtDawn(state, state.LastEnergyRenewedDay + 1, config)
 end
 
 -- Sync Energy cap immediately if a survivor heals/eats/drinks (never increases RemainingEnergy above new cap or grants free Energy)
@@ -392,7 +413,7 @@ function SurvivorRegistry.SpendEnergy(
 	return true, string.format("Spent %d Energy", requiredEnergy)
 end
 
--- Check if any selected contributor has a given profession
+-- Check if any selected contributor with >0 RemainingEnergy has a given profession (prevents 0E bystander exploits)
 function SurvivorRegistry.ContributorsHaveProfession(
 	state: SurvivorRegistryState,
 	contributorIds: { string },
@@ -400,11 +421,31 @@ function SurvivorRegistry.ContributorsHaveProfession(
 ): boolean
 	for _, sid in ipairs(contributorIds) do
 		local rec = state.Survivors[sid]
-		if rec and rec.Survival.IsAlive and rec.IsPresent and rec.Profession == professionId then
+		if
+			rec
+			and rec.Survival.IsAlive
+			and rec.IsPresent
+			and rec.BehaviorState ~= "Unavailable"
+			and rec.RemainingEnergy > 0
+			and rec.Profession == professionId
+		then
 			return true
 		end
 	end
 	return false
+end
+
+function SurvivorRegistry.ClearProjectAssignment(state: SurvivorRegistryState, projectId: string)
+	for _, rec in pairs(state.Survivors) do
+		if rec.ActiveProjectId == projectId then
+			rec.ActiveProjectId = nil
+			if rec.Survival.IsAlive and rec.IsPresent then
+				rec.Assignment = "Idle"
+				rec.AssignedRoomId = nil
+				rec.BehaviorState = if rec.RemainingEnergy > 0 then "Idle" else "Resting"
+			end
+		end
+	end
 end
 
 -- Labor assignment (1 active assignment per living survivor)
@@ -584,6 +625,8 @@ export type DailyBoundaryResult = {
 	TotalHumans: number,
 }
 
+-- Resolve daily survival boundary at Dusk (Sunset -> Night):
+-- Evaluates rations and updates MaxEnergy cap ONLY; does NOT grant fresh Energy during Night!
 function SurvivorRegistry.ResolveDailyBoundary(state: SurvivorRegistryState, config: any): DailyBoundaryResult
 	local summaries: { [string]: SurvivalLogic.DayResolutionSummary } = {}
 	local anyHumanAlive = false
@@ -604,17 +647,13 @@ function SurvivorRegistry.ResolveDailyBoundary(state: SurvivorRegistryState, con
 					rec.RemainingEnergy = 0
 					rec.Assignment = "Idle"
 					rec.AssignedRoomId = nil
+					rec.ActiveProjectId = nil
 					rec.BehaviorState = "Dead"
 				else
-					-- Recompute daily Energy for the new day based on updated hunger/thirst/health
+					-- Update MaxEnergy based on hunger/thirst/injury, clamping RemainingEnergy (NEVER refilling at Dusk!)
 					local newMax = SurvivorRegistry.ComputeMaxDailyEnergy(rec.Survival, config)
 					rec.MaxEnergy = newMax
-					rec.RemainingEnergy = newMax
-					if rec.IsPresent then
-						rec.Assignment = "Idle"
-						rec.AssignedRoomId = nil
-						rec.BehaviorState = "Idle"
-					end
+					rec.RemainingEnergy = math.min(rec.RemainingEnergy, newMax)
 				end
 			end
 
@@ -641,6 +680,7 @@ function SurvivorRegistry.Reset(state: SurvivorRegistryState, config: any)
 	state.PendingCandidate = nil
 	state.CandidateCursor = 0
 	state.NextNpcCounter = 0
+	state.LastEnergyRenewedDay = 1
 
 	local newOrder: { string } = {}
 	local newSurvivors: { [string]: SurvivorRecord } = {}
@@ -654,6 +694,7 @@ function SurvivorRegistry.Reset(state: SurvivorRegistryState, config: any)
 			rec.Team = "Home"
 			rec.Assignment = "Idle"
 			rec.AssignedRoomId = nil
+			rec.ActiveProjectId = nil
 			rec.Location = "Supermarket"
 			rec.BehaviorState = "Idle"
 			rec.JoinedDay = 0
