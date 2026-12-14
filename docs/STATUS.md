@@ -1,54 +1,56 @@
 # Status and handoff
 
 ## Current milestone
-- **0.5.0 — Construction & Production**: Implemented on branch `phase/0.5.0-construction-production` (stacked on unmerged PR #4 `phase/0.4.0-survivors-labor`).
-- Recorded permanent three-floor + exterior + Level 0–3 individual room progression owner requirement in `docs/GAME_DESIGN.md` and `.agents/skills/shelter-design/SKILL.md`.
-- Extended `simulations/survival_economy.py` with construction costs, room unlock/upgrade costs, Garden & Water Collector production, and 7-day net tradeoffs; updated `docs/ECONOMY.md`.
+- **0.6.0 — Playable Survival Sandbox**: Implemented on branch `phase/0.6.0-survival-sandbox` (stacked on unmerged PR #5 `phase/0.5.0-construction-production`).
+- Updated `docs/ROADMAP.md` with the 3-phase strategy (Phase I: Survival Foundation `0.6.0`–`0.7.0`, Phase II: Psychological Horror `0.8.x`, Phase III: Complete Experience `0.9.0`–`1.0.0`).
+- Audited actual `WorldBuilder.SUPERMARKET_SPAWN_PLAN` counts (`7F / 7W / 2 seed_packet`, correcting older `8F / 8W` docs), modeled finite seeds, physical/NPC expeditions, and Luxury barter recovery paths in `simulations/survival_economy.py`, and updated `docs/ECONOMY.md`.
 
-## Implemented features (0.5.0)
-- **Three-Floor + Exterior Shelter Architecture (`src/shared/Config.luau`, `src/shared/ShelterLogic.luau`, `src/server/WorldBuilder.luau`)**:
-  - 17 rooms across 4 zones (`ground`: Living Room, Kitchen, Dining Room [`blocked_room`], Pantry, Garage; `upper`: Main Bedroom [`bedroom`], Secondary Bedroom, Guest Bedroom, Office; `basement`: Materials Storage, Workshop, Electrical Room, Infirmary, Water Reservoir, Reinforced Shelter; `exterior`: Garden Area, Water Collection Area).
-  - Preserved all stable 0.1.0–0.4.0 room and container IDs (`living_room`, `kitchen`, `bedroom`, `blocked_room`, `general_crate`, `food_cabinet`, `water_container`, `refrigerator`, `tool_storage`, `weapon_storage`) and added 4 specialized containers (`pantry_shelves`, `garage_rack`, `basement_materials_rack`, `basement_water_tank`).
-  - Minimal graybox 3-floor traversal (Ground Y=0, Upper Y=14, Basement Y=-12, stairs up/down, Exterior Garden/Water zones) with server-synced `RoomBarriers` blocking locked rooms until unlocked.
-- **Individual Room Progression (Level 0–3) Orthogonal to Condition (`ShelterLogic.luau`)**:
-  - Every room tracks `Level` (`0` Locked, `1` Functional, `2` Improved, `3` Advanced) independently of `Condition` (`Intact` / `Damaged` / `Unusable`). Damage/repair never resets upgrade level.
-  - Concrete implemented benefits: storage container capacity expansion (Pantry, Garage, Materials Storage, Water Reservoir, Living Room, Kitchen, Main Bedroom), NPC occupancy expansion (Bedrooms), Workshop construction/repair labor discount (`-1E` Lv1/2, `-2E` Lv3), and Reinforced Shelter structural defense bonus.
-  - Upgrades depending on unimplemented systems (`electrical_room` Lv2–3, `infirmary` Lv2–3, `office` Lv2–3) are explicitly flagged `FutureOnly = true` and rejected cleanly.
-- **Construction Project Lifecycle & Structural Defenses (`ShelterLogic.luau`, `SurvivorRegistry.luau`)**:
-  - Multi-day project lifecycle (`Planned`, `InProgress`, `Paused`, `Completed`, `Cancelled`) with atomic material & reusable tool reservations, preventing concurrent double-reservation.
-  - Supports partial labor contribution across multiple days, automatic pausing if reserved storage becomes inaccessible, no-refund Energy cancellation policy (releases unused materials/tools without refunding spent Energy), and conflicting active-project assignment rejection.
-  - Fixed 0.4.0 Energy lifecycle issues: separated Dusk ration resolution (`ResolveDailyBoundary`, clamps `MaxEnergy` without refilling at Night) from Dawn Energy renewal (`RenewDailyEnergyAtDawn`, strictly once per day), required `RemainingEnergy > 0` for profession discounts, and fixed `MatchStateLogic.SetPhase` so multi-day `DayNumber` is preserved on Dawn transitions.
-  - Structural defenses (`window_barricade`, `door_reinforcement`, `room_reinforcement`) integrated directly into `ShelterLogic.IsRoomExposed` (barricaded windows protect rooms at Night).
-- **Renewable Food & Water Production (`src/shared/ProductionLogic.luau`, `src/shared/ItemCatalog.luau`, `src/shared/InventoryLogic.luau`)**:
-  - Added real `ItemCatalog` items: `seed_packet` (Materials, 2 pickups in Day 0 Supermarket), `fresh_vegetables` (Food, 1 ration), `collected_water` (Water, 1 ration), and `InventoryLogic.AddItemToContainer`.
-  - **Garden (`garden_area`)**: Constructible/upgradeable (Lv1–3), requires `1 seed_packet` + `1 accessible Water` + `1E` labor to plant, 2 Dawn growth cycles, harvests real `fresh_vegetables` into accessible storage (preserving ready crop if container is full), with `Farmer` profession `+1` yield bonus.
-  - **Water Collector (`water_collection_area`)**: Constructible/upgradeable (Lv1–3), collects up to internal capacity at Dawn (`2/day`, cap `4` at Lv1), transfers real `collected_water` into accessible Water containers (preserving remaining internal water if destination is full).
-  - Single-clock Dawn advancement via authorized `AdvanceDevDay` dev control (`ResolveDailyBoundary` -> increment `DayNumber` -> `RenewDailyEnergyAtDawn` -> `ProductionLogic.AdvanceDayAtDawn`).
-- **Functional HUD Controls (`src/client/HUDController.client.luau`)**:
-  - Added Floor tabs (`Ground`, `Upper`, `Basement`, `Exterior`), Room Lv 0–3 upgrade/repair buttons, Active Construction Projects list (`Contribute Labor`, `Cancel`), Renewable Production controls (`Plant Garden`, `Harvest -> Food`, `Collect Water -> Tank`), dynamic `DAY %d — SHELTER` banner, and `Next Day (Dawn)` dev button.
+## Implemented features (0.6.0)
+- **Natural Multi-Day Survival Loop & Sandbox Mode (`src/shared/Config.luau`, `src/shared/MatchStateLogic.luau`, `src/server/GameManager.server.luau`)**:
+  - Natural timer-based progression without developer commands: `DayZero -> Day 1 -> Sunset -> Night -> Dawn Day 2 -> ... -> Final Day -> Victory` (or `Defeat` on survival deprivation).
+  - Configurable episode duration: `ThreeDay` (3-day sandbox default) and `SevenDay` (7-day standard episode), switchable by the shelter host.
+  - `Config.Sandbox.SupernaturalThreatsEnabled = false` by default: disables supernatural window threats, entities, window-breach defeats, and nighttime room lockouts while preserving the existing horror code for `0.8.x`; uses a short calm night (`16s` standard, `5s` FastMode).
+  - Single-clock Dawn transition (`events.DawnStarted`) automatically renews daily Energy once per day, advances Garden growth & Water Collector collection, preserves construction progress, and resolves overdue expeditions.
+- **Simplified Auto/Manual Rationing (`src/shared/SurvivorRegistry.luau`)**:
+  - Preserves manual individual rationing and adds a host-toggleable `Auto-Ration` policy (`SurvivorRegistry.RunAutoRation`) executed automatically before Dusk resolution.
+  - Distributes accessible, unreserved Food and Water independently, skips already-fed/hydrated survivors (never double-charges), never generates resources, and broadcasts readable shortage warnings when stock is insufficient.
+- **Physical Expeditions & Team Management (`src/shared/ExpeditionLogic.luau`, `src/server/WorldBuilder.luau`)**:
+  - Minimal graybox scavenging site (`Expedition_AbandonedSuburb` at `Config.World.ExpeditionOrigin`) with house, detached garage, planter bench, return-to-shelter `ProximityPrompt` gate, and `25` finite physical `ProximityPrompt` pickups (`6F`, `6W`, `3 seed_packet`, `4 wood_planks`, `3 metal_scrap`, `2 nails_box`, `1 toolbox`, `2 Luxury`).
+  - Integrates with `SurvivorRegistry` Home vs Expedition teams without regenerating or duplicating Energy, prevents expedition survivors from simultaneously doing Home construction, enforces the shelter attendance guard (cannot leave shelter with `0` living attendants; Solo player can leave Companion NPC at Home), warns at Sunset, and enforces 1-day return rule at Dawn.
+  - Strictly finite pickup tracking (`CollectedSitePickups`) prevents loot duplication across repeated visits; resets cleanly on match restart.
+- **Timed NPC Scavenging Expeditions (`src/shared/ExpeditionLogic.luau`)**:
+  - Living idle NPCs can be dispatched for `2E` (`20s` standard / `4s` FastMode) to scavenge from a finite server loot pool (`14` items/match).
+  - `Scavenger` profession grants `+1` bonus loot draw (`2 -> 3` items). Deposits real items into accessible shelter containers and returns any overflow back to the pool (strict item conservation).
+- **Basic Barter Trading (`src/shared/TradeLogic.luau`)**:
+  - Gives Luxury items (`chocolate_bar`, `coffee_tin`, `candy_pack`) concrete gameplay utility through `5` finite barter offers (`Food`, `Water`, `Seeds`, `Wood`, `Metal`).
+  - Validates accessible unreserved payment items, destination container capacity, and finite remaining stock to prevent infinite loops or item loss.
+- **Cooperative Permissions & Functional HUD (`GameManager.server.luau`, `HUDController.client.luau`)**:
+  - `sanitizeContributorIds` prevents clients from spending another human player's Energy while letting ordinary players collect supplies, manage storage, ration, harvest/collect production, undertake expeditions, trade, and contribute their own or eligible NPC labor.
+  - Added `[T] Expeditions & Barter` drawer exposing Auto-Ration toggle, 3-Day/7-Day mode selector, Home vs Expedition Energy, Depart/Return controls, NPC scavenging dispatch/timers, and Barter Trader offers.
 
 ## Verification & test results
-- **Economy simulation (Python 3)**: `python3 simulations/survival_economy.py` executed cleanly against live `src/` constants.
-- **Automated Luau tests (Lune 0.11.2)**: `lune run tests/run_tests.luau` — **19 passed, 0 failed** (covers 3-floor registry, Lv 0–3 progression orthogonal to Condition, `FutureOnly` rejection, structural defenses, multi-day construction, Dusk/Dawn Energy separation, concurrent reservation blocking, pause on inaccessible storage, cancellation without Energy refund, Garden planting/growth/harvesting/Farmer bonus, Water Collector internal cap/transfer, rationing of produced items, plus all 0.1.0–0.4.0 regressions).
-- **Luau syntax compilation**: **12/12 `.luau` files compiled cleanly**.
-- **Rojo build (Rojo 7.7.1)**: `rojo build default.project.json -o build/construction-production.rbxl` — **succeeded (`111,630` bytes)**.
-- **Live Roblox Studio single-client acceptance test (via MCP on `build/construction-production.rbxl`)**:
-  - Zero game script errors in Studio console.
-  - **Scenario A (Shelter Expansion)**: Collected real Supermarket pickups via `ProximityPrompt` (`wood_planks` x2, `metal_scrap` x1, `nails_box` x1, `toolbox` x1, `seed_packet` x1, `water_bottle` x3, `canned_beans` x2) -> entered Shelter Day 1 -> deposited into proximity-validated containers -> started & completed `pantry` Lv0 -> Lv1 (`proj_0001`) using Companion NPC labor -> verified `pantry` unlocked Lv1, `Barrier_pantry` opened (`CanCollide == false`), and reusable `toolbox` preserved.
-  - **Scenario B (Multi-Day Construction)**: Started `water_collection_area` Lv0 -> Lv1 (`3E`), contributed partial `1E` on Day 1 (`InProgress`, `1/3`), triggered `AdvanceDevDay` to Day 2 Dawn (caught & fixed a real `MatchStateLogic.SetPhase` bug that had reset `DayNumber` to 1!), renewed Energy, and completed remaining `2E` on Day 2 with `toolbox` preserved.
-  - **Scenario C (Food Production)**: Unlocked `garden_area`, planted plot (`1 seed_packet` + `1 Water` + `1E`), advanced Days 3 & 4 via `AdvanceDevDay`, harvested `fresh_vegetables` into `food_cabinet`, and consumed 1 portion via `RationSurvivor` (`Food: 2 -> 1`, HUD confirmed `FED`).
-  - **Scenario D (Water Production)**: Water Collector filled to internal cap (`4/4`) across Days 3 & 4, transferred `4 collected_water` into `water_container` (`StoredWater: 4 -> 0`), and consumed 1 portion via `RationSurvivor` (`Water: 4 -> 3`, HUD confirmed `HYDRATED`).
-  - **Scenario E (Failure & Restart)**: Verified insufficient materials rejected (`workshop` start rejected cleanly) and `RequestRestart` reset `Phase == DayZero`, `DayNumber == 0`, locked rooms back to Lv0, `0` projects, `0` plots, and `0` stored collector water.
-  - Captured live HUD screenshot (which also caught & let us fix the hardcoded `DAY 1 — SHELTER` banner text to dynamically display `DAY %d — SHELTER`).
-- **Live 2-client Studio Local Server test**: **Not executed** (Roblox Studio MCP supports single-client Play mode only; multi-client concurrency, host authority, and non-host rejection are verified in automated Lune tests).
+- **Economy simulation (Python 3)**: `python3 simulations/survival_economy.py` executed cleanly against live `src/` constants (verified `7F / 7W / 2 seed_packet` Supermarket baseline and viable 3-day & 7-day recovery paths).
+- **Automated Luau tests (Lune 0.11.2)**: `lune run tests/run_tests.luau` — **23 passed, 0 failed** (covers natural 3-day & 7-day progression, Sandbox no-threat nights, Auto-Rationing without double-charge or reserved-stock consumption, attendance guard, Energy preservation across teams, finite physical loot, timed NPC Scavenger runs, finite Luxury barter trading, plus all 0.1.0–0.5.0 regressions).
+- **Luau syntax compilation**: **14/14 `.luau` files compiled cleanly**.
+- **Rojo build (Rojo 7.7.1)**: `rojo build default.project.json -o build/survival-sandbox.rbxl` — **succeeded (`128,007` bytes)**.
+- **Live Roblox Studio natural 3-day survival playthrough (via MCP on `build/survival-sandbox.rbxl`)**:
+  - Zero game script errors in console (caught and fixed two real Roblox API issues during initial boot: `addBillboard` -> `addLabel` and `KeyboardCode` -> `KeyboardKeyCode`).
+  - Executed a connected, natural 3-day playthrough using shortened FastMode timers **without `AdvanceDevDay` or manual item grants**:
+    1. Collected Supermarket supplies via real `ProximityPrompt`s (`canned_beans` x2, `emergency_ration` x1, `water_bottle` x2, `water_gallon` x1, `wood_planks` x1, `metal_scrap` x1, `toolbox` x1, `chocolate_bar` x1).
+    2. Arrived at Shelter Day 1 (`Sandbox=true`), deposited supplies into proximity-validated containers, enabled `Auto-Ration`.
+    3. Built `water_collection_area` Lv1 using Companion NPC labor.
+    4. Departed physically to `Abandoned Suburban Property`, scavenged `wood_planks`, `nails_box`, `seed_packet`, `canned_beans`, `water_bottle` via real `ProximityPrompt`s, returned to Shelter, and deposited them.
+    5. Executed Luxury barter trade (`barter_choc_food`: `Food: 5 -> 7`).
+    6. Progressed **naturally** through Sunset -> Night 1 (`noThreat=true`) -> **Natural Dawn Day 2** (`waterStored=2`, `homeE=8`).
+    7. Collected produced water, constructed `garden_area` Lv1 using expedition materials, and dispatched Companion NPC on a timed scavenging run (`npcPool: 14 -> 12`, loot stored).
+    8. Progressed **naturally** through Night 2 -> Dawn Day 3 -> Night 3 -> **Legitimate 3-Day Victory** (`"Dawn breaks! You survived all 3 days in the shelter."`) with `Food: 3`, `Water: 1`, `Tools: 1`, `Materials: 1` remaining.
+  - Captured live screenshot of the Victory modal & updated HUD.
+- **Live 2-client Studio Local Server test**: **Not executed** (Roblox Studio MCP supports single-client Play mode only; multi-client concurrency, host authority, and cross-human Energy protection are verified in automated logic/server validation).
 
-## Remaining limitations
-- Live 2-client Roblox Studio Local Server playtest should be run manually by the owner before merging.
-- Electrical Room (Lv2–3), Infirmary (Lv2–3), and Office (Lv2–3) are explicitly deferred (`FutureOnly = true`) until electricity, medical, and expedition systems exist.
-- Graybox 3-floor geometry and barriers are strictly functional placeholders; final visual maps, lighting, and low-poly assets remain Claude/Astra and owner responsibilities.
-
-## Readiness for 0.6.0 — Expeditions & Trading
-- **Ready**: `0.6.0 Expeditions & Trading` can safely build on `SurvivorRegistry` (separate `Home` / `Expedition` Energy pools & `Scavenger` profession), `ItemCatalog` (`TradeValue` & `Luxury` items), `InventoryLogic` (item stacks & reservations), `ShelterLogic` (`Office` room hook & multi-floor storage), and `ProductionLogic` (renewable Food/Water baseline creating real expedition tradeoffs).
+## Remaining limitations & blockers
+- Live 2-client Roblox Studio Local Server playtest (multiplayer co-op expedition + shelter teamwork + cross-human Energy permission checks) should be run manually by the owner in `0.7.0` or before merging.
+- 4-player 7-day balance remains tight (`-5F/-2W` before extra NPC/barter runs) and is scheduled for full tuning in `0.7.0 Survival Integration & Balance`.
+- Graybox expedition site, 3-floor shelter, and functional HUD panels are temporary placeholders awaiting Claude/Astra art & UI/UX integration.
 
 ## Next step
-Owner reviews and approves PR #1–#5 (`0.1.0` through `0.5.0`), optionally runs a 2-client Studio Local Server test, and approves merging before starting **0.6.0 — Expeditions & Trading**.
+Owner reviews and approves PR #1–#6 (`0.1.0` through `0.6.0`), optionally runs a 2-client Studio Local Server playtest, and approves merging before starting **0.7.0 — Survival Integration & Balance**.

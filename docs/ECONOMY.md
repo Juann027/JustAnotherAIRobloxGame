@@ -5,14 +5,14 @@ Generated from [survival_economy.py](file:///C:/Users/Juan/.gemini/antigravity/s
 ## 1. Deterministic Baseline (Current Source)
 - **Backpack Capacity**: `8` slots per human player (`Config.BackpackCapacity`).
 - **Daily Survival Demand**: `1` Food unit + `1` Water unit per survivor/day (`Config.Survival`).
-- **Day 0 Supermarket Supply** (`24` physical pickups):
-  - **Food**: `8` total units (`canned_beans` x2, `canned_soup` x2, `emergency_ration` x2 @ 2 units each)
-  - **Water**: `8` total units (`water_bottle` x4, `water_gallon` x2 @ 2 units each)
+- **Day 0 Supermarket Supply** (`24` physical pickups — verified from `WorldBuilder.SUPERMARKET_SPAWN_PLAN`):
+  - **Food**: `7` total units (`canned_beans` x2, `canned_soup` x1, `emergency_ration` x2 @ 2 units each) *(corrected from older 8F estimate)*
+  - **Water**: `7` total units (`water_bottle` x3, `water_gallon` x2 @ 2 units each) *(corrected from older 8W estimate)*
   - **Luxury**: `4` items (`chocolate_bar` x2, `coffee_tin` x1, `candy_pack` x1)
-  - **Materials**: `4` items (`wood_planks` x2, `metal_scrap` x1, `nails_box` x1)
+  - **Materials**: `6` items (`wood_planks` x2, `metal_scrap` x1, `nails_box` x1, `seed_packet` x2)
   - **Tools**: `2` items (`toolbox` x1, `hammer` x1)
   - **Weapons**: `2` items (`baseball_bat` x1, `kitchen_knife` x1)
-- **Shelter Storage Capacity**: `68` total slots across 6 containers (`general_crate`: 16, `food_cabinet`: 12, `water_container`: 12, `refrigerator`: 10, `tool_storage`: 10, `weapon_storage`: 8).
+- **Shelter Storage Capacity**: `112` total slots across 10 containers (`general_crate`: 16, `food_cabinet`: 12, `water_container`: 12, `refrigerator`: 10, `tool_storage`: 10, `pantry_shelves`: 8, `garage_rack`: 8, `weapon_storage`: 8, `basement_materials_rack`: 12, `basement_water_tank`: 16).
 
 ## 2. Seven-Day Demand vs. Day 0 Supply
 
@@ -70,10 +70,18 @@ Generated from [survival_economy.py](file:///C:/Users/Juan/.gemini/antigravity/s
   - **Room Unlock (Lv0 -> Lv1)**: `2 wood_planks + 1 metal_scrap + tool + 4E` (Day 1 achievable if materials are prioritized, at the cost of delaying Garden/Collector).
   - **Room Upgrade (Lv1 -> Lv2)**: `2 wood_planks + 1 nails_box + tool + 4E`; **(Lv2 -> Lv3)**: `2 wood_planks + 2 metal_scrap + 2 nails_box + tool + 6E` (intentionally requires `0.6.0` expeditions).
   - **Window Barricade / Door Reinforcement**: `1 wood_planks + 1 nails_box + tool + 2E`.
-- **7-Day Production Impact (Lv1 Garden + Lv1 Collector, 4 collection days, 0 expeditions)**:
-  - Gross output: `+6F`, `+8W`; Garden irrigation consumes `-3W` -> Net `+6F / +5W`.
-  - **Solo (1H + 1NPC)**: `-1F / -2W` net over 7 days (tight, near self-sustaining).
-  - **2 Humans**: `0F / -1W` net over 7 days (tight, near self-sustaining).
-  - **4 Humans**: `-14F / -15W` net over 7 days (intentionally requires `0.6.0` Expeditions & Trading).
+- **Corrected 7-Day Production Impact (Lv1 Garden + Lv1 Collector, finite 2 Day 0 seeds, 0 expeditions)**:
+  - Because harvesting does **not** replenish seeds, Day 0's `2` `seed_packet`s cap Garden Lv1 at `2` harvests (`+4F`, `-2W` irrigation). Combined with `+8W` from Water Collector (4 active collection days) -> Net `+4F / +6W`.
+  - **Solo (1H + 1NPC)**: `-3F / -1W` net over 7 days (requires expeditions or barter to bridge the gap).
+  - **2 Humans**: `-3F / -1W` net over 7 days.
+  - **4 Humans**: `-17F / -15W` net over 7 days (requires expeditions, NPC runs, and barter).
 
-*Note: All costs, capacities, Energy modifiers, and production yields remain provisional until `0.6.0` Expeditions/Trading and `0.7.0` 7-Day Survival are playtested together. No artificial daily free-supply replenishment is used.*
+## 7. Playable Survival Sandbox: Expeditions, Finite Seeds & Barter Recovery (Version 0.6.0)
+- **Physical Expedition — Abandoned Suburban Property (Finite per Match)**: `18` physical pickups (`6F`, `6W`, `3 seed_packet`, `4 wood_planks`, `3 metal_scrap`, `2 nails_box`, `1 toolbox`, `2 Luxury`).
+- **NPC Expeditions (Finite Server Budget)**: `10` bounded scavenging draws per match (`4F`, `4W`, `2 seed_packet`, `4 Materials`), costing `2E` + timed duration (`Scavenger` profession draws `+1` bonus item when budget permits).
+- **Basic Barter Trader (Finite Luxury Exchange)**: Finite offers exchanging Luxury items (`chocolate_bar`, `coffee_tin`, `candy_pack`) for Food, Water, Seeds, Materials, or a Tool — provides a recovery path without infinite trade loops.
+- **Recovery Path Evaluation (assuming realistic 75% Day 0 haul + 1–2 expeditions + Lv1 production)**:
+  - **3-Day Sandbox**: Solo (`+5F/+6W`), 2 Humans (`+6F/+7W`), and 4 Humans (`+1F/+2W`) are all viable.
+  - **7-Day Episode**: Solo (`+3F/+6W`) and 2 Humans (`+4F/+7W`) are viable; 4 Humans (`-5F/-2W` before extra barter/NPC runs) intentionally requires combining expeditions, NPC scavenging, Luxury barter, and Garden/Collector upgrades.
+
+*Note: All costs, capacities, Energy modifiers, expedition pools, and barter offers remain provisional and will be tuned further in `0.7.0`. No artificial daily free-supply replenishment is used.*

@@ -19,6 +19,8 @@ local ItemCatalog = require(Shared:WaitForChild("ItemCatalog"))
 local InventoryLogic = require(Shared:WaitForChild("InventoryLogic"))
 local ShelterLogic = require(Shared:WaitForChild("ShelterLogic"))
 local ProductionLogic = require(Shared:WaitForChild("ProductionLogic"))
+local ExpeditionLogic = require(Shared:WaitForChild("ExpeditionLogic"))
+local TradeLogic = require(Shared:WaitForChild("TradeLogic"))
 local SurvivalLogic = require(Shared:WaitForChild("SurvivalLogic"))
 local SurvivorRegistry = require(Shared:WaitForChild("SurvivorRegistry"))
 local MatchStateLogic = require(Shared:WaitForChild("MatchStateLogic"))
@@ -53,6 +55,8 @@ local RequestInventoryActionRemote = getOrCreateRemote("RequestInventoryAction")
 local RequestShelterActionRemote = getOrCreateRemote("RequestShelterAction")
 local RequestSurvivorActionRemote = getOrCreateRemote("RequestSurvivorAction")
 local RequestProductionActionRemote = getOrCreateRemote("RequestProductionAction")
+local RequestExpeditionActionRemote = getOrCreateRemote("RequestExpeditionAction")
+local RequestTradeActionRemote = getOrCreateRemote("RequestTradeAction")
 local ContainerOpenedRemote = getOrCreateRemote("ContainerOpened")
 
 -- Authoritative State (Single Source of Truth)
@@ -61,6 +65,8 @@ local matchState = MatchStateLogic.New(Config, Config.DefaultDevFastMode)
 local inventoryState = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
 local shelterState = ShelterLogic.New(Config)
 local productionState = ProductionLogic.New(Config)
+local expeditionState = ExpeditionLogic.New(Config)
+local tradeState = TradeLogic.New(Config)
 local survivorRegistry = SurvivorRegistry.New()
 local playerJoinOrder: { string } = {}
 local rateLimitTimestamps: { [string]: number } = {}
@@ -569,6 +575,10 @@ local function buildStatePayloadForPlayer(player: Player)
 	return {
 		Phase = matchState.Phase,
 		DayNumber = matchState.DayNumber,
+		TargetDays = matchState.TargetDays,
+		EpisodeMode = matchState.EpisodeMode,
+		SupernaturalThreatsEnabled = matchState.SupernaturalThreatsEnabled,
+		AutoRationEnabled = matchState.AutoRationEnabled,
 		PhaseTimeRemaining = math.ceil(matchState.PhaseTimeRemaining),
 		PhaseTotalDuration = matchState.PhaseTotalDuration,
 		DevFastMode = matchState.DevFastMode,
@@ -583,6 +593,28 @@ local function buildStatePayloadForPlayer(player: Player)
 		ShelterStock = overview.AccessibleByCategory,
 		Shelter = buildShelterPayloadForPlayer(player),
 		Production = buildProductionPayload(),
+		Expedition = {
+			SiteName = Config.Expedition.SiteName,
+			IsLocalOnExpedition = expeditionState.ActiveHumanExpeditions[humanRec.SurvivorId] ~= nil,
+			HomeAttendantCount = ExpeditionLogic.GetHomeAttendantCount(survivorRegistry, nil),
+			RemainingNpcLoot = ExpeditionLogic.GetRemainingNpcLootCount(expeditionState),
+			ActiveNpcRuns = (function()
+				local list = {}
+				for _, r in pairs(expeditionState.ActiveNpcExpeditions) do
+					table.insert(list, {
+						SurvivorId = r.SurvivorId,
+						DisplayName = r.DisplayName,
+						Profession = r.Profession,
+						TimeRemaining = math.ceil(r.TimeRemaining),
+						TotalDuration = r.TotalDuration,
+					})
+				end
+				return list
+			end)(),
+		},
+		Trading = {
+			Offers = TradeLogic.GetOffersSummary(tradeState, Config),
+		},
 		Survivors = buildRosterPayload(),
 		LocalSurvivorId = humanRec.SurvivorId,
 		TeamEnergy = {
@@ -711,13 +743,82 @@ local function resolveDailyBoundaryForAll(isSimulated: boolean)
 	broadcastState()
 end
 
+local function bindExpeditionPrompts()
+	for _, child in ipairs(world.ExpeditionPickupsFolder:GetChildren()) do
+		if child:IsA("BasePart") then
+			local pr = child:FindFirstChildOfClass("ProximityPrompt")
+			local pickupId = child:GetAttribute("PickupId")
+			local itemId = child:GetAttribute("ItemId")
+			if pr and typeof(pickupId) == "string" and typeof(itemId) == "string" then
+				pr.Triggered:Connect(function(player: Player)
+					if matchState.Phase == Config.Phases.MatchEnd or not isPlayerAliveAndActive(player) then
+						return
+					end
+					local humanSid = SurvivorRegistry.MakeHumanId(player.UserId)
+					if not expeditionState.ActiveHumanExpeditions[humanSid] then
+						notifyPlayer(player, "You must be on an active expedition to scavenge here.", "Warning")
+						return
+					end
+					if not isWithinDistance(player, child.Position, Config.World.MaxPickupDistance) then
+						return
+					end
+					local ok, msg = ExpeditionLogic.TryCollectSitePickup(
+						expeditionState, InventoryLogic, inventoryState, getPlayerKey(player), pickupId, itemId, 1, ItemCatalog
+					)
+					if ok then
+						pr.Enabled = false
+						child.Transparency = 1
+						child.CanCollide = false
+						notifyPlayer(player, "Scavenged: " .. msg, "Success")
+						broadcastState()
+					else
+						notifyPlayer(player, msg, "Warning")
+					end
+				end)
+			end
+		end
+	end
+
+	world.ExpeditionReturnPrompt.Triggered:Connect(function(player: Player)
+		if matchState.Phase == Config.Phases.MatchEnd or not isPlayerAliveAndActive(player) then
+			return
+		end
+		local humanSid = SurvivorRegistry.MakeHumanId(player.UserId)
+		local ok, msg = ExpeditionLogic.ReturnHuman(expeditionState, survivorRegistry, humanSid)
+		if ok then
+			local idx = table.find(Players:GetPlayers(), player) or 1
+			teleportPlayerToCurrentArea(player, idx)
+			notifyAll(msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	end)
+end
+
+local function resetExpeditionSiteVisuals()
+	for _, child in ipairs(world.ExpeditionPickupsFolder:GetChildren()) do
+		if child:IsA("BasePart") then
+			child.Transparency = 0
+			child.CanCollide = true
+			local pr = child:FindFirstChildOfClass("ProximityPrompt")
+			if pr then
+				pr.Enabled = true
+			end
+		end
+	end
+end
+
 local function restartMatch(initiatedBy: Player?)
 	MatchStateLogic.Reset(matchState, Config)
 	InventoryLogic.Reset(inventoryState)
 	ShelterLogic.Reset(shelterState, Config)
 	ProductionLogic.Reset(productionState, Config)
+	ExpeditionLogic.Reset(expeditionState, Config)
+	TradeLogic.Reset(tradeState, Config)
 	SurvivorRegistry.Reset(survivorRegistry, Config)
 	world.DroppedItemsFolder:ClearAllChildren()
+	resetExpeditionSiteVisuals()
 
 	for _, player in ipairs(Players:GetPlayers()) do
 		local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, 0)
@@ -1005,19 +1106,25 @@ RequestInventoryActionRemote.OnServerEvent:Connect(function(player: Player, payl
 end)
 
 -- Shelter Management, Upgrades & Maintenance Remote (with Labor & Energy)
+-- Cooperative permission check: clients may spend their own Energy and eligible NPC Energy,
+-- but CANNOT spend another human player's Energy without authorization.
 local function sanitizeContributorIds(player: Player, raw: unknown): { string }
+	local selfId = SurvivorRegistry.MakeHumanId(player.UserId)
 	if typeof(raw) == "table" and #raw > 0 then
 		local out: { string } = {}
 		for _, v in ipairs(raw :: { any }) do
 			if typeof(v) == "string" then
-				table.insert(out, v)
+				local rec = SurvivorRegistry.Get(survivorRegistry, v)
+				if rec and (rec.SurvivorType == "NPC" or v == selfId) then
+					table.insert(out, v)
+				end
 			end
 		end
 		if #out > 0 then
 			return out
 		end
 	end
-	return { SurvivorRegistry.MakeHumanId(player.UserId) }
+	return { selfId }
 end
 
 RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
@@ -1148,6 +1255,29 @@ RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payloa
 		local ok, msg = ShelterLogic.UnlockRoom(shelterState, rid)
 		if ok then syncShelterVisuals(); notifyAll("[Dev] " .. msg, "Success"); broadcastState()
 		else notifyPlayer(player, msg, "Warning") end
+	elseif action == "SetAutoRation" then
+		if not ShelterLogic.IsHost(shelterState, key) then
+			notifyPlayer(player, "Only the shelter host can toggle Auto-Rationing.", "Warning")
+			return
+		end
+		matchState.AutoRationEnabled = (payload :: any).Enabled == true
+		notifyAll("Auto-Rationing " .. (if matchState.AutoRationEnabled then "ENABLED" else "DISABLED") .. " by " .. player.Name, "Info")
+		broadcastState()
+	elseif action == "SetEpisodeMode" then
+		if not ShelterLogic.IsHost(shelterState, key) then
+			notifyPlayer(player, "Only the shelter host can change episode duration.", "Warning")
+			return
+		end
+		local mode = (payload :: any).Mode
+		if typeof(mode) ~= "string" then return end
+		local ok, msg = MatchStateLogic.SetEpisodeMode(matchState, mode, Config)
+		notifyAll(msg, if ok then "Info" else "Warning")
+		if ok then broadcastState() end
+	elseif action == "SetThreatsEnabled" then
+		if not isAuthorizedDev(player) then notifyPlayer(player, "Unauthorized: dev-only action.", "Warning"); return end
+		matchState.SupernaturalThreatsEnabled = (payload :: any).Enabled == true
+		notifyAll("[Dev] Supernatural Threats: " .. (if matchState.SupernaturalThreatsEnabled then "ENABLED" else "DISABLED (Sandbox)"), "Info")
+		broadcastState()
 	end
 end)
 
@@ -1287,6 +1417,86 @@ RequestProductionActionRemote.OnServerEvent:Connect(function(player: Player, pay
 	end
 end)
 
+-- Expedition Remote (Physical travel + Timed NPC scavenging — Version 0.6.0)
+RequestExpeditionActionRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
+	if not checkRateLimit(player, "Expedition") or typeof(payload) ~= "table" or matchState.Phase == Config.Phases.MatchEnd then
+		return
+	end
+	if not isInShelterPhase() or not isPlayerAliveAndActive(player) then
+		return
+	end
+	local action = (payload :: any).Action
+	if typeof(action) ~= "string" then return end
+	local humanSid = SurvivorRegistry.MakeHumanId(player.UserId)
+
+	if action == "DepartHuman" then
+		if matchState.Phase == Config.Phases.Night then
+			notifyPlayer(player, "Wait until Dawn to depart on an expedition.", "Warning")
+			return
+		end
+		local ok, msg = ExpeditionLogic.DepartHuman(expeditionState, survivorRegistry, humanSid, matchState.DayNumber, Config)
+		if ok then
+			local rp = getPlayerRootPart(player)
+			if rp then
+				local idx = table.find(Players:GetPlayers(), player) or 1
+				local spawnCf = world.ExpeditionSpawns[((idx - 1) % #world.ExpeditionSpawns) + 1]
+				rp.CFrame = spawnCf
+			end
+			notifyAll(msg, "Info")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "ReturnHuman" then
+		local ok, msg = ExpeditionLogic.ReturnHuman(expeditionState, survivorRegistry, humanSid)
+		if ok then
+			local idx = table.find(Players:GetPlayers(), player) or 1
+			teleportPlayerToCurrentArea(player, idx)
+			notifyAll(msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "StartNpcExpedition" then
+		local npcId = (payload :: any).SurvivorId
+		if typeof(npcId) ~= "string" then return end
+		local ok, msg = ExpeditionLogic.StartNpcExpedition(
+			expeditionState, SurvivorRegistry, survivorRegistry, npcId, matchState.DayNumber, matchState.DevFastMode, Config
+		)
+		if ok then
+			syncNPCVisuals()
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	end
+end)
+
+-- Basic Barter Trading Remote (Luxury -> Survival Supplies — Version 0.6.0)
+RequestTradeActionRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
+	if not checkRateLimit(player, "Trade") or typeof(payload) ~= "table" or matchState.Phase == Config.Phases.MatchEnd then
+		return
+	end
+	if not isInShelterPhase() or not isPlayerAliveAndActive(player) then
+		return
+	end
+	local action = (payload :: any).Action
+	if action == "ExecuteTrade" then
+		local offerId = (payload :: any).OfferId
+		if typeof(offerId) ~= "string" then return end
+		local ok, msg = TradeLogic.ExecuteTrade(
+			tradeState, offerId, InventoryLogic, inventoryState, ShelterLogic, shelterState, ItemCatalog, Config, matchState
+		)
+		if ok then
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	end
+end)
+
 -- Restart & Dev Remotes
 RequestRestartRemote.OnServerEvent:Connect(function(player: Player)
 	if not checkRateLimit(player, "Restart") then return end
@@ -1415,6 +1625,7 @@ end
 
 -- Initial setup
 bindPickupPrompts()
+bindExpeditionPrompts()
 syncWindowVisuals()
 syncShelterVisuals()
 applyLightingForPhase(matchState.Phase)
@@ -1427,13 +1638,84 @@ RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
 	syncAccumulator += dt
 
+	-- Step timed NPC expeditions
+	if isInShelterPhase() then
+		local completedRuns = ExpeditionLogic.StepNpcExpeditions(
+			expeditionState, dt, survivorRegistry, InventoryLogic, inventoryState,
+			ShelterLogic, shelterState, ItemCatalog, Config, matchState
+		)
+		if #completedRuns > 0 then
+			syncNPCVisuals()
+			for _, run in ipairs(completedRuns) do
+				local lootStr = if #run.CollectedItems > 0 then table.concat(run.CollectedItems, ", ") else "nothing"
+				local extra = if run.ReturnedToPoolCount > 0 then " (some items left behind: storage full)" else ""
+				notifyAll(string.format("%s returned from scavenging with: %s%s", run.DisplayName, lootStr, extra), "Success")
+			end
+			broadcastState()
+		end
+	end
+
 	local events = MatchStateLogic.Step(matchState, dt, Config)
 
 	if events.ResolveDailyBoundary then
+		-- Optional automatic rationing before Dusk resolution
+		if matchState.AutoRationEnabled then
+			local autoSum = SurvivorRegistry.RunAutoRation(
+				survivorRegistry, InventoryLogic, inventoryState, ShelterLogic, shelterState, ItemCatalog, Config, matchState
+			)
+			if autoSum.FedCount > 0 or autoSum.WateredCount > 0 then
+				notifyAll(string.format("Auto-Ration distributed %d Food and %d Water.", autoSum.FedCount, autoSum.WateredCount), "Info")
+			end
+			if #autoSum.UnfedNames > 0 or #autoSum.UnwateredNames > 0 then
+				notifyAll(
+					string.format(
+						"SHORTAGE WARNING: Unfed=[%s] Unwatered=[%s]",
+						table.concat(autoSum.UnfedNames, ", "),
+						table.concat(autoSum.UnwateredNames, ", ")
+					),
+					"Warning"
+				)
+			end
+		end
 		resolveDailyBoundaryForAll(false)
 	end
 
-	if events.PhaseChangedTo then
+	if events.DawnStarted then
+		-- Natural multi-day Dawn: renew Energy once, advance single-clock production, resolve overdue expeditions
+		SurvivorRegistry.RenewDailyEnergyAtDawn(survivorRegistry, matchState.DayNumber, Config)
+		local prodSum = ProductionLogic.AdvanceDayAtDawn(
+			productionState, matchState.DayNumber, shelterState, ShelterLogic, Config, matchState
+		)
+		local overdueWarnings = ExpeditionLogic.ResolveOverdueHumansAtDawn(
+			expeditionState, survivorRegistry, matchState.DayNumber, Config
+		)
+		if #overdueWarnings > 0 then
+			for _, w in ipairs(overdueWarnings) do
+				notifyAll(w, "Danger")
+			end
+			-- Teleport returned overdue humans back into shelter
+			for idx, p in ipairs(Players:GetPlayers()) do
+				local r = SurvivorRegistry.GetByUserId(survivorRegistry, p.UserId)
+				if r and r.Team == "Home" then
+					applySurvivorToHumanoid(p, r.Survival)
+					teleportPlayerToCurrentArea(p, idx)
+				end
+			end
+		end
+		applyLightingForPhase(Config.Phases.Day)
+		syncShelterVisuals()
+		notifyAll(
+			string.format(
+				"DAWN OF DAY %d / %d: Energy renewed! Garden ready: +%d, Water collected: +%d.",
+				matchState.DayNumber,
+				matchState.TargetDays,
+				prodSum.ReadyPlots,
+				prodSum.WaterAdded
+			),
+			"Success"
+		)
+		broadcastState()
+	elseif events.PhaseChangedTo then
 		applyLightingForPhase(events.PhaseChangedTo)
 		if events.PhaseChangedTo == Config.Phases.Day then
 			-- Explicit match-start composition lock when arriving at Shelter on Day 1
@@ -1448,14 +1730,14 @@ RunService.Heartbeat:Connect(function(dt: number)
 					r.Location = "living_room"
 				end
 			end
-			-- Spawn an initial daytime recruitment candidate for legitimate gameplay testing
 			SurvivorRegistry.SpawnCandidate(survivorRegistry, matchState.DayNumber, Config)
 			teleportAllPlayersToCurrentArea()
 			syncShelterVisuals()
 			if mode == "Solo" and companion then
 				notifyAll(
 					string.format(
-						"DAY 1 — SHELTER (SOLO): %s joined as your companion (%dE). Press [R] for Survivors & Labor, [H] for Upgrades!",
+						"DAY 1 / %d — SHELTER (SOLO): %s joined (%dE). [I] Storage, [H] Shelter, [R] Survivors, [T] Expeditions & Barter.",
+						matchState.TargetDays,
 						companion.DisplayName,
 						companion.RemainingEnergy
 					),
@@ -1463,16 +1745,29 @@ RunService.Heartbeat:Connect(function(dt: number)
 				)
 			else
 				notifyAll(
-					"DAY 1 — SHELTER (CO-OP): Manage survivors [R], storage [I], and upgrades [H]!",
+					string.format("DAY 1 / %d — SHELTER (CO-OP): [I] Storage, [H] Shelter, [R] Survivors, [T] Expeditions & Barter.", matchState.TargetDays),
 					"Info"
 				)
 			end
 		elseif events.PhaseChangedTo == Config.Phases.Sunset then
 			syncShelterVisuals()
-			notifyAll("SUNSET: Cover windows and allocate daily rations [R] before Nightfall!", "Warning")
+			local awayNames = {}
+			for sid, _ in pairs(expeditionState.ActiveHumanExpeditions) do
+				local rec = SurvivorRegistry.Get(survivorRegistry, sid)
+				if rec then table.insert(awayNames, rec.DisplayName) end
+			end
+			if #awayNames > 0 then
+				notifyAll("SUNSET WARNING: Return from expedition before night ends (" .. table.concat(awayNames, ", ") .. ")!", "Danger")
+			else
+				notifyAll("SUNSET: Allocate daily rations [R] (or enable Auto-Ration) before Nightfall!", "Warning")
+			end
 		elseif events.PhaseChangedTo == Config.Phases.Night then
 			syncShelterVisuals()
-			notifyAll("NIGHTFALL: Exposed rooms become unusable until covered! Survive until dawn!", "Danger")
+			if matchState.SupernaturalThreatsEnabled then
+				notifyAll("NIGHTFALL: Exposed rooms become unusable until covered! Survive until dawn!", "Danger")
+			else
+				notifyAll(string.format("NIGHT %d / %d (SANDBOX): Resting until Dawn...", matchState.DayNumber, matchState.TargetDays), "Info")
+			end
 		end
 		broadcastState()
 	end

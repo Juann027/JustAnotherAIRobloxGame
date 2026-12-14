@@ -50,6 +50,9 @@ export type BuiltWorld = {
 	BlockedRoomLabel: TextLabel,
 	RoomBarriers: { [string]: { Parts: { BasePart }, Label: TextLabel, DisplayName: string } },
 	SoloCompanionModel: Model?, -- Legacy field kept optional for compatibility
+	ExpeditionPickupsFolder: Folder,
+	ExpeditionSpawns: { CFrame },
+	ExpeditionReturnPrompt: ProximityPrompt,
 }
 
 local function makePart(props: {
@@ -1265,6 +1268,158 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 	return containers, storagePrompt, windows, spawns, companionModel, blockedRoomBarrierParts, blockedRoomLabel, roomBarriers
 end
 
+-- Version 0.6.0: Minimal Graybox Physical Expedition Site (Abandoned Suburban Property)
+local EXPEDITION_LOOT_PLAN = {
+	-- Inside abandoned house (Food, Water, Luxury)
+	{ ItemId = "canned_beans", Offset = Vector3.new(-10, 2.2, -6) },
+	{ ItemId = "canned_beans", Offset = Vector3.new(-8, 2.2, -6) },
+	{ ItemId = "canned_soup", Offset = Vector3.new(-10, 2.2, -2) },
+	{ ItemId = "canned_soup", Offset = Vector3.new(-8, 2.2, -2) },
+	{ ItemId = "emergency_ration", Offset = Vector3.new(-6, 2.2, -6) },
+	{ ItemId = "water_bottle", Offset = Vector3.new(-12, 2.2, 4) },
+	{ ItemId = "water_bottle", Offset = Vector3.new(-10, 2.2, 4) },
+	{ ItemId = "water_bottle", Offset = Vector3.new(-8, 2.2, 4) },
+	{ ItemId = "water_bottle", Offset = Vector3.new(-6, 2.2, 4) },
+	{ ItemId = "water_gallon", Offset = Vector3.new(-12, 2.2, 8) },
+	{ ItemId = "chocolate_bar", Offset = Vector3.new(-4, 2.2, 8) },
+	{ ItemId = "coffee_tin", Offset = Vector3.new(-2, 2.2, 8) },
+	-- Detached garage & yard (Materials, Seeds, Tool)
+	{ ItemId = "wood_planks", Offset = Vector3.new(12, 2.2, -8) },
+	{ ItemId = "wood_planks", Offset = Vector3.new(15, 2.2, -8) },
+	{ ItemId = "wood_planks", Offset = Vector3.new(12, 2.2, -4) },
+	{ ItemId = "wood_planks", Offset = Vector3.new(15, 2.2, -4) },
+	{ ItemId = "metal_scrap", Offset = Vector3.new(12, 2.2, 2) },
+	{ ItemId = "metal_scrap", Offset = Vector3.new(15, 2.2, 2) },
+	{ ItemId = "metal_scrap", Offset = Vector3.new(18, 2.2, 2) },
+	{ ItemId = "nails_box", Offset = Vector3.new(12, 2.2, 6) },
+	{ ItemId = "nails_box", Offset = Vector3.new(15, 2.2, 6) },
+	{ ItemId = "toolbox", Offset = Vector3.new(18, 2.2, 6) },
+	{ ItemId = "seed_packet", Offset = Vector3.new(0, 2.2, -16) },
+	{ ItemId = "seed_packet", Offset = Vector3.new(3, 2.2, -16) },
+	{ ItemId = "seed_packet", Offset = Vector3.new(6, 2.2, -16) },
+}
+
+local function buildExpeditionSuburb(root: Folder, origin: Vector3): (Folder, { CFrame }, ProximityPrompt)
+	local expFolder = Instance.new("Folder")
+	expFolder.Name = "Expedition_AbandonedSuburb"
+	expFolder.Parent = root
+
+	-- Yard ground slab
+	makePart({
+		Name = "SuburbYardFloor",
+		Size = Vector3.new(64, 1, 56),
+		CFrame = CFrame.new(origin + Vector3.new(0, 0, 0)),
+		Color = Color3.fromRGB(92, 108, 86),
+		Material = Enum.Material.Grass,
+		Parent = expFolder,
+	})
+
+	-- Abandoned House floor & basic graybox walls (west side)
+	makePart({
+		Name = "AbandonedHouseFloor",
+		Size = Vector3.new(22, 0.4, 24),
+		CFrame = CFrame.new(origin + Vector3.new(-10, 0.7, 1)),
+		Color = Color3.fromRGB(132, 122, 112),
+		Parent = expFolder,
+	})
+	local houseSign = makePart({
+		Name = "HouseSign",
+		Size = Vector3.new(10, 1, 0.4),
+		CFrame = CFrame.new(origin + Vector3.new(-10, 9, -11)),
+		Color = Color3.fromRGB(70, 74, 82),
+		Parent = expFolder,
+	})
+	addLabel(houseSign, "ABANDONED HOUSE (Food / Water / Luxury)", 1.5, Color3.fromRGB(255, 225, 160))
+
+	-- Detached Garage floor & sign (east side)
+	makePart({
+		Name = "AbandonedGarageFloor",
+		Size = Vector3.new(18, 0.4, 22),
+		CFrame = CFrame.new(origin + Vector3.new(15, 0.7, 0)),
+		Color = Color3.fromRGB(115, 118, 122),
+		Parent = expFolder,
+	})
+	local garageSign = makePart({
+		Name = "GarageSign",
+		Size = Vector3.new(10, 1, 0.4),
+		CFrame = CFrame.new(origin + Vector3.new(15, 9, -11)),
+		Color = Color3.fromRGB(70, 74, 82),
+		Parent = expFolder,
+	})
+	addLabel(garageSign, "ABANDONED GARAGE (Materials / Tools)", 1.5, Color3.fromRGB(185, 215, 255))
+
+	-- Shed/Planter sign (north yard: Seeds)
+	local yardSign = makePart({
+		Name = "YardSeedBench",
+		Size = Vector3.new(10, 1.2, 3),
+		CFrame = CFrame.new(origin + Vector3.new(3, 1.1, -16)),
+		Color = Color3.fromRGB(112, 92, 72),
+		Parent = expFolder,
+	})
+	addLabel(yardSign, "OVERGROWN PLANTER (Seeds)", 2.2, Color3.fromRGB(155, 235, 165))
+
+	-- Return-to-Shelter Exit Gate (south side)
+	local returnGate = makePart({
+		Name = "ReturnToShelterGate",
+		Size = Vector3.new(6, 5, 1.5),
+		CFrame = CFrame.new(origin + Vector3.new(0, 3, 22)),
+		Color = Color3.fromRGB(58, 118, 86),
+		Parent = expFolder,
+	})
+	addLabel(returnGate, "RETURN TO SHELTER [E]", 3.6, Color3.fromRGB(165, 255, 185))
+	local returnPrompt = Instance.new("ProximityPrompt")
+	returnPrompt.ActionText = "Return to Shelter"
+	returnPrompt.ObjectText = "Expedition Exit"
+	returnPrompt.KeyboardKeyCode = Enum.KeyCode.E
+	returnPrompt.MaxActivationDistance = 12
+	returnPrompt.HoldDuration = 0.2
+	returnPrompt.RequiresLineOfSight = false
+	returnPrompt.Parent = returnGate
+
+	-- Finite physical loot pickups
+	local pickupsFolder = Instance.new("Folder")
+	pickupsFolder.Name = "ExpeditionPickups"
+	pickupsFolder.Parent = expFolder
+
+	for idx, entry in ipairs(EXPEDITION_LOOT_PLAN) do
+		local def = ItemCatalog.Get(entry.ItemId)
+		if def then
+			local pickupId = string.format("suburb_%02d_%s", idx, def.Id)
+			local c = def.PlaceholderColor
+			local sz = def.PlaceholderSize
+			local part = makePart({
+				Name = pickupId,
+				Size = Vector3.new(sz[1], sz[2], sz[3]),
+				CFrame = CFrame.new(origin + entry.Offset),
+				Color = Color3.fromRGB(c[1], c[2], c[3]),
+				Parent = pickupsFolder,
+			})
+			part:SetAttribute("PickupId", pickupId)
+			part:SetAttribute("ItemId", def.Id)
+			part:SetAttribute("AssetKey", def.AssetKey)
+			part:SetAttribute("IsExpeditionPickup", true)
+
+			local prompt = Instance.new("ProximityPrompt")
+			prompt.ActionText = "Scavenge"
+			prompt.ObjectText = def.DisplayName
+			prompt.KeyboardKeyCode = Enum.KeyCode.E
+			prompt.MaxActivationDistance = 10
+			prompt.HoldDuration = 0.15
+			prompt.RequiresLineOfSight = false
+			prompt.Parent = part
+		end
+	end
+
+	local expSpawns = {
+		CFrame.new(origin + Vector3.new(0, 3.5, 17), origin + Vector3.new(0, 3.5, 0)),
+		CFrame.new(origin + Vector3.new(4, 3.5, 17), origin + Vector3.new(0, 3.5, 0)),
+		CFrame.new(origin + Vector3.new(-4, 3.5, 17), origin + Vector3.new(0, 3.5, 0)),
+		CFrame.new(origin + Vector3.new(0, 3.5, 14), origin + Vector3.new(0, 3.5, 0)),
+	}
+
+	return pickupsFolder, expSpawns, returnPrompt
+end
+
 function WorldBuilder.BuildAll(): BuiltWorld
 	local existing = workspace:FindFirstChild("VerticalSliceWorld")
 	if existing then
@@ -1293,9 +1448,15 @@ function WorldBuilder.BuildAll(): BuiltWorld
 		Config.World.ShelterOrigin.Y,
 		Config.World.ShelterOrigin.Z
 	)
+	local expOrigin = Vector3.new(
+		Config.World.ExpeditionOrigin.X,
+		Config.World.ExpeditionOrigin.Y,
+		Config.World.ExpeditionOrigin.Z
+	)
 
 	local pickupsFolder, smSpawns = buildSupermarket(root, smOrigin)
 	local containers, storagePrompt, windows, shSpawns, soloCompanion, blockedParts, blockedLabel, roomBarriers = buildShelter(root, shOrigin)
+	local expPickupsFolder, expSpawns, expReturnPrompt = buildExpeditionSuburb(root, expOrigin)
 
 	return {
 		RootFolder = root,
@@ -1312,6 +1473,9 @@ function WorldBuilder.BuildAll(): BuiltWorld
 		BlockedRoomLabel = blockedLabel,
 		RoomBarriers = roomBarriers,
 		SoloCompanionModel = soloCompanion,
+		ExpeditionPickupsFolder = expPickupsFolder,
+		ExpeditionSpawns = expSpawns,
+		ExpeditionReturnPrompt = expReturnPrompt,
 	}
 end
 

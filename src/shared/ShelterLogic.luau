@@ -228,7 +228,7 @@ function ShelterLogic.IsRoomFunctionallyAvailable(state: ShelterState, roomId: s
 	if room.Condition == "Unusable" then
 		return false, room.DisplayName .. " is structurally unusable"
 	end
-	if matchState and matchState.Phase == "Night" and ShelterLogic.IsRoomExposed(state, roomId, matchState) then
+	if matchState and matchState.Phase == "Night" and matchState.SupernaturalThreatsEnabled ~= false and ShelterLogic.IsRoomExposed(state, roomId, matchState) then
 		return false, room.DisplayName .. " is exposed at night"
 	end
 	return true, "Available"
