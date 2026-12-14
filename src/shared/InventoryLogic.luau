@@ -574,6 +574,38 @@ function InventoryLogic.TransferBackpackToContainer(
 	return true, string.format("Deposited %s x%d into %s", displayName, quantity, container.DisplayName)
 end
 
+-- Server-only validated insertion of newly produced items (Garden / Water Collector) into a container
+function InventoryLogic.AddItemToContainer(
+	state: InventoryState,
+	containerId: string,
+	itemId: string,
+	quantity: number,
+	catalog: ItemCatalogLike
+): (boolean, string)
+	if not isPositiveInteger(quantity) then
+		return false, "Quantity must be a positive whole number"
+	end
+	local container = state.Containers[containerId]
+	if not container then
+		return false, "Container not found"
+	end
+	local canFit, reason = canFitInto(
+		container.Entries,
+		container.Capacity,
+		container.AllowedCategories,
+		itemId,
+		quantity,
+		nil,
+		catalog
+	)
+	if not canFit then
+		return false, reason
+	end
+	insertInto(state, container.Entries, itemId, quantity, nil, nil, catalog)
+	local def = catalog.Get(itemId)
+	return true, string.format("Stored %s x%d in %s", if def then def.DisplayName else itemId, quantity, container.DisplayName)
+end
+
 -- Convenience: deposit all eligible items from player's backpack into container
 function InventoryLogic.DepositAllBackpackToContainer(
 	state: InventoryState,

@@ -1,27 +1,27 @@
 --!strict
 --[[
 	ShelterLogic.luau
-	Pure Luau server-authoritative shelter management model for Version 0.3.0.
-	Manages:
-	- Shelter & room registry with orthogonal state (IsUnlocked, Condition, Exposure, Functional Availability)
-	- Single-source-of-truth window safety linkage with MatchStateLogic
-	- Container-to-room access gating
-	- Shelter occupancy & NPC capacity calculations (0.4.0 API ready)
-	- Match-level host authority and deterministic host succession
-	- Data-driven resource-based shelter upgrades integrated with InventoryLogic reservations
-	- Minimal maintenance/condition queries and repair requirement checks
+	Pure Luau server-authoritative shelter management, three-floor room registry,
+	Level 0-3 individual room progression, construction project lifecycle,
+	structural defenses, maintenance, occupancy, and host authority (Version 0.5.0).
 ]]
 
 local ShelterLogic = {}
 
 export type RoomCondition = "Intact" | "Damaged" | "Unusable"
+export type ProjectStatus = "Planned" | "InProgress" | "Paused" | "Completed" | "Cancelled"
+export type ProjectKind = "RoomUpgrade" | "NamedUpgrade" | "Defense" | "Repair"
 
 export type RoomState = {
 	Id: string,
+	FloorId: string,
 	RoomType: string,
 	DisplayName: string,
 	IsUnlocked: boolean,
-	Condition: RoomCondition,
+	Level: number, -- 0 = Locked, 1 = Functional, 2 = Improved, 3 = Advanced
+	Condition: RoomCondition, -- Orthogonal to Level!
+	DefenseLevel: number,
+	OccupancyBonus: number,
 	QualifiesForNpcExpansion: boolean,
 	Windows: { string },
 	Doors: { string },
@@ -30,11 +30,36 @@ export type RoomState = {
 	UnlockUpgradeId: string?,
 }
 
+export type DefenseState = {
+	Id: string,
+	DefenseKind: "window_barricade" | "door_reinforcement" | "room_reinforcement",
+	TargetId: string,
+	Level: number,
+	Condition: RoomCondition,
+}
+
+export type ConstructionProject = {
+	ProjectId: string,
+	ProjectKind: ProjectKind,
+	TargetId: string,
+	TargetRoomId: string?,
+	TargetLevel: number,
+	DefenseKind: string?,
+	DisplayName: string,
+	Status: ProjectStatus,
+	ReservationId: string?,
+	TotalLabor: number,
+	CompletedLabor: number,
+	CarpenterDiscountApplied: boolean,
+	AssignedSurvivorIds: { string },
+}
+
 export type OccupancySummary = {
 	HumanPlayers: number,
 	CurrentNpcs: number,
 	SoloCompanionAllowance: number,
 	AdditionalNpcCapacity: number,
+	RoomUpgradeOccupancyBonus: number,
 	TotalNpcCapacity: number,
 	QualifyingUnlockedRooms: number,
 	TotalUsableRooms: number,
@@ -47,6 +72,10 @@ export type ShelterState = {
 	RoomOrder: { string },
 	ContainerToRoom: { [string]: string },
 	UpgradeLevels: { [string]: number },
+	Defenses: { [string]: DefenseState },
+	Projects: { [string]: ConstructionProject },
+	ProjectOrder: { string },
+	NextProjectCounter: number,
 	HostPlayerKey: string?,
 }
 
@@ -56,73 +85,96 @@ local VALID_CONDITIONS: { [string]: boolean } = {
 	Unusable = true,
 }
 
-function ShelterLogic.New(config: any): ShelterState
-	local shelterCfg = config.Shelter
-	local rooms: { [string]: RoomState } = {}
-	local roomOrder: { string } = {}
-	local containerToRoom: { [string]: string } = {}
+local function findRoomConfig(config: any, roomId: string): any?
+	for _, rs in ipairs(config.Shelter.Rooms) do
+		if rs.Id == roomId then
+			return rs
+		end
+	end
+	return nil
+end
 
-	for _, rSpec in ipairs(shelterCfg.Rooms) do
-		local rState: RoomState = {
-			Id = rSpec.Id,
-			RoomType = rSpec.RoomType,
-			DisplayName = rSpec.DisplayName,
-			IsUnlocked = rSpec.StartsUnlocked == true,
+function ShelterLogic.New(config: any): ShelterState
+	local sc = config.Shelter
+	local rooms: { [string]: RoomState } = {}
+	local order: { string } = {}
+	local c2r: { [string]: string } = {}
+
+	for _, rs in ipairs(sc.Rooms) do
+		local startsUnlocked = rs.StartsUnlocked == true
+		rooms[rs.Id] = {
+			Id = rs.Id,
+			FloorId = rs.FloorId or "ground",
+			RoomType = rs.RoomType,
+			DisplayName = rs.DisplayName,
+			IsUnlocked = startsUnlocked,
+			Level = if startsUnlocked then 1 else 0,
 			Condition = "Intact",
-			QualifiesForNpcExpansion = rSpec.QualifiesForNpcExpansion == true,
-			Windows = table.clone(rSpec.Windows or {}),
-			Doors = table.clone(rSpec.Doors or {}),
+			DefenseLevel = 0,
+			OccupancyBonus = 0,
+			QualifiesForNpcExpansion = rs.QualifiesForNpcExpansion == true,
+			Windows = table.clone(rs.Windows or {}),
+			Doors = table.clone(rs.Doors or {}),
 			ContainerIds = {},
-			Functions = table.clone(rSpec.Functions or {}),
-			UnlockUpgradeId = rSpec.UnlockUpgradeId,
+			Functions = table.clone(rs.Functions or {}),
+			UnlockUpgradeId = rs.UnlockUpgradeId,
 		}
-		rooms[rSpec.Id] = rState
-		table.insert(roomOrder, rSpec.Id)
+		table.insert(order, rs.Id)
 	end
 
-	-- Associate configured containers with their rooms
 	if config.Containers then
-		for _, cSpec in ipairs(config.Containers) do
-			if cSpec.RoomId and rooms[cSpec.RoomId] then
-				table.insert(rooms[cSpec.RoomId].ContainerIds, cSpec.Id)
-				containerToRoom[cSpec.Id] = cSpec.RoomId
+		for _, cs in ipairs(config.Containers) do
+			if cs.RoomId and rooms[cs.RoomId] then
+				table.insert(rooms[cs.RoomId].ContainerIds, cs.Id)
+				c2r[cs.Id] = cs.RoomId
 			end
 		end
 	end
 
-	local upgradeLevels: { [string]: number } = {}
-	if shelterCfg.Upgrades then
-		for upgradeId in pairs(shelterCfg.Upgrades) do
-			upgradeLevels[upgradeId] = 0
+	local ulevels: { [string]: number } = {}
+	if sc.Upgrades then
+		for uid in pairs(sc.Upgrades) do
+			ulevels[uid] = 0
 		end
 	end
 
 	return {
-		ShelterId = shelterCfg.ShelterId,
-		DisplayName = shelterCfg.DisplayName,
+		ShelterId = sc.ShelterId,
+		DisplayName = sc.DisplayName,
 		Rooms = rooms,
-		RoomOrder = roomOrder,
-		ContainerToRoom = containerToRoom,
-		UpgradeLevels = upgradeLevels,
+		RoomOrder = order,
+		ContainerToRoom = c2r,
+		UpgradeLevels = ulevels,
+		Defenses = {},
+		Projects = {},
+		ProjectOrder = {},
+		NextProjectCounter = 0,
 		HostPlayerKey = nil,
 	}
 end
 
 function ShelterLogic.Reset(state: ShelterState, config: any)
-	local shelterCfg = config.Shelter
-	for _, rSpec in ipairs(shelterCfg.Rooms) do
-		local room = state.Rooms[rSpec.Id]
-		if room then
-			room.IsUnlocked = rSpec.StartsUnlocked == true
-			room.Condition = "Intact"
+	for _, rs in ipairs(config.Shelter.Rooms) do
+		local r = state.Rooms[rs.Id]
+		if r then
+			local startsUnlocked = rs.StartsUnlocked == true
+			r.IsUnlocked = startsUnlocked
+			r.Level = if startsUnlocked then 1 else 0
+			r.Condition = "Intact"
+			r.DefenseLevel = 0
+			r.OccupancyBonus = 0
 		end
 	end
-	for upgradeId in pairs(state.UpgradeLevels) do
-		state.UpgradeLevels[upgradeId] = 0
+	for uid in pairs(state.UpgradeLevels) do
+		state.UpgradeLevels[uid] = 0
 	end
+	state.Defenses = {}
+	state.Projects = {}
+	state.ProjectOrder = {}
+	state.NextProjectCounter = 0
 end
 
--- Host Authority & Deterministic Succession (Section 14)
+-- Host Authority & Deterministic Succession
 function ShelterLogic.AssignHostIfNeeded(state: ShelterState, orderedPlayerKeys: { string }): string?
 	if state.HostPlayerKey and table.find(orderedPlayerKeys, state.HostPlayerKey) then
 		return state.HostPlayerKey
@@ -146,7 +198,7 @@ function ShelterLogic.IsHost(state: ShelterState, playerKey: string): boolean
 	return state.HostPlayerKey ~= nil and state.HostPlayerKey == playerKey
 end
 
--- Room Exposure (derived directly from MatchStateLogic.Windows — single source of truth)
+-- Room Exposure (single source of truth via MatchStateLogic.Windows + structural window barricades)
 function ShelterLogic.IsRoomExposed(state: ShelterState, roomId: string, matchState: any?): boolean
 	local room = state.Rooms[roomId]
 	if not room or not matchState or not matchState.Windows then
@@ -154,20 +206,23 @@ function ShelterLogic.IsRoomExposed(state: ShelterState, roomId: string, matchSt
 	end
 	for _, winId in ipairs(room.Windows) do
 		local win = matchState.Windows[winId]
-		if win and win.State ~= "Covered" then
+		-- A window with an Intact Lv>=1 window_barricade defense is structurally protected
+		local defKey = "window_barricade:" .. winId
+		local def = state.Defenses[defKey]
+		local barricaded = def ~= nil and def.Level >= 1 and def.Condition == "Intact"
+		if win and win.State ~= "Covered" and not barricaded then
 			return true
 		end
 	end
 	return false
 end
 
--- Functional Availability: orthogonal combination of Unlock + Structural Condition + Night Exposure
 function ShelterLogic.IsRoomFunctionallyAvailable(state: ShelterState, roomId: string, matchState: any?): (boolean, string)
 	local room = state.Rooms[roomId]
 	if not room then
 		return false, "Unknown room"
 	end
-	if not room.IsUnlocked then
+	if not room.IsUnlocked or room.Level <= 0 then
 		return false, room.DisplayName .. " is locked"
 	end
 	if room.Condition == "Unusable" then
@@ -180,8 +235,7 @@ function ShelterLogic.IsRoomFunctionallyAvailable(state: ShelterState, roomId: s
 end
 
 function ShelterLogic.HasRoomFunction(state: ShelterState, roomId: string, funcName: string, matchState: any?): boolean
-	local avail = ShelterLogic.IsRoomFunctionallyAvailable(state, roomId, matchState)
-	if not avail then
+	if not ShelterLogic.IsRoomFunctionallyAvailable(state, roomId, matchState) then
 		return false
 	end
 	local room = state.Rooms[roomId]
@@ -205,7 +259,6 @@ function ShelterLogic.IsShelterFunctionAvailable(state: ShelterState, funcName: 
 	return false
 end
 
--- Container Access Predicate (binds 0.2.0 containers to 0.3.0 rooms)
 function ShelterLogic.IsContainerAccessible(state: ShelterState, containerId: string, matchState: any?): (boolean, string)
 	local roomId = state.ContainerToRoom[containerId]
 	if not roomId then
@@ -221,7 +274,7 @@ function ShelterLogic.MakeContainerAccessFilter(state: ShelterState, matchState:
 	end
 end
 
--- Maintenance & Condition (Section 13)
+-- Room Condition (orthogonal to Level!)
 function ShelterLogic.SetRoomCondition(state: ShelterState, roomId: string, newCondition: string): (boolean, string)
 	local room = state.Rooms[roomId]
 	if not room then
@@ -231,7 +284,7 @@ function ShelterLogic.SetRoomCondition(state: ShelterState, roomId: string, newC
 		return false, "Invalid room condition"
 	end
 	room.Condition = newCondition :: RoomCondition
-	return true, string.format("%s condition set to %s", room.DisplayName, newCondition)
+	return true, string.format("%s condition set to %s (Level %d preserved)", room.DisplayName, newCondition, room.Level)
 end
 
 function ShelterLogic.UnlockRoom(state: ShelterState, roomId: string): (boolean, string)
@@ -239,11 +292,17 @@ function ShelterLogic.UnlockRoom(state: ShelterState, roomId: string): (boolean,
 	if not room then
 		return false, "Unknown room"
 	end
-	if room.IsUnlocked then
+	if room.IsUnlocked and room.Level >= 1 then
 		return false, room.DisplayName .. " is already unlocked"
 	end
 	room.IsUnlocked = true
-	return true, room.DisplayName .. " unlocked!"
+	if room.Level < 1 then
+		room.Level = 1
+	end
+	if roomId == "blocked_room" and state.UpgradeLevels.blocked_room_unlock ~= nil then
+		state.UpgradeLevels.blocked_room_unlock = math.max(1, state.UpgradeLevels.blocked_room_unlock)
+	end
+	return true, room.DisplayName .. " unlocked (Level 1)!"
 end
 
 function ShelterLogic.GetRoomRepairRequirements(state: ShelterState, roomId: string, config: any): { any }?
@@ -251,15 +310,11 @@ function ShelterLogic.GetRoomRepairRequirements(state: ShelterState, roomId: str
 	if not room or room.Condition == "Intact" then
 		return nil
 	end
-	for _, rSpec in ipairs(config.Shelter.Rooms) do
-		if rSpec.Id == roomId then
-			return rSpec.RepairRequirements
-		end
-	end
-	return nil
+	local rs = findRoomConfig(config, roomId)
+	return if rs then rs.RepairRequirements else nil
 end
 
--- Occupancy & Shelter Capacity (Section 11 — API for 0.4.0 Survivors & Labor)
+-- Occupancy & Shelter Capacity (incorporates bedroom Lv2/Lv3 OccupancyBonus!)
 function ShelterLogic.GetOccupancySummary(
 	state: ShelterState,
 	humanPlayerCount: number,
@@ -270,14 +325,16 @@ function ShelterLogic.GetOccupancySummary(
 	local occCfg = config.Shelter.Occupancy
 	local qualifyingUnlocked = 0
 	local totalUsable = 0
+	local upgradeBonus = 0
 
 	for _, roomId in ipairs(state.RoomOrder) do
 		local room = state.Rooms[roomId]
-		if room and room.IsUnlocked and room.Condition ~= "Unusable" then
+		if room and room.IsUnlocked and room.Level >= 1 and room.Condition ~= "Unusable" then
 			totalUsable += 1
 			if room.QualifiesForNpcExpansion then
 				qualifyingUnlocked += 1
 			end
+			upgradeBonus += room.OccupancyBonus or 0
 		end
 	end
 
@@ -285,46 +342,449 @@ function ShelterLogic.GetOccupancySummary(
 	local soloAllowance = if isSolo then (occCfg.SoloCompanionAllowance or 1) else 0
 	local baseline = occCfg.StartingBaselineRoomsForExpansion or 2
 	local perNpc = math.max(1, occCfg.QualifyingRoomsPerAdditionalNpc or 2)
-	local additionalCapacity = math.floor(math.max(0, qualifyingUnlocked - baseline) / perNpc)
+	local additionalCapacity = math.floor(math.max(0, qualifyingUnlocked - baseline) / perNpc) + upgradeBonus
 
 	return {
 		HumanPlayers = humanPlayerCount,
 		CurrentNpcs = currentNpcCount,
 		SoloCompanionAllowance = soloAllowance,
 		AdditionalNpcCapacity = additionalCapacity,
+		RoomUpgradeOccupancyBonus = upgradeBonus,
 		TotalNpcCapacity = soloAllowance + additionalCapacity,
 		QualifyingUnlockedRooms = qualifyingUnlocked,
 		TotalUsableRooms = totalUsable,
 	}
 end
 
--- Data-Driven Shelter Upgrades & Maintenance (Sections 10 & 12 — server-defined materials + Energy + professions)
+-- Workshop & Profession labor discount helper
+function ShelterLogic.GetWorkshopLaborDiscount(state: ShelterState, matchState: any?): number
+	local ws = state.Rooms.workshop
+	if not ws or not ShelterLogic.IsRoomFunctionallyAvailable(state, "workshop", matchState) then
+		return 0
+	end
+	return if ws.Level >= 2 then 2 elseif ws.Level >= 1 then 1 else 0
+end
+
 function ShelterLogic.GetEffectiveUpgradeLaborCost(
 	upgradeDef: any,
 	survivorRegistryLogic: any?,
 	survivorRegistryState: any?,
 	contributorIds: { string }?,
-	config: any?
+	config: any?,
+	shelterState: ShelterState?,
+	matchState: any?
 ): number
 	local baseCost = upgradeDef.LaborCost or upgradeDef.FutureLaborCost or 0
 	if baseCost <= 0 then
 		return 0
 	end
+	local discount = 0
+	if shelterState then
+		discount += ShelterLogic.GetWorkshopLaborDiscount(shelterState, matchState)
+	end
 	if survivorRegistryLogic and survivorRegistryState and contributorIds and config and config.Professions then
-		local bestDiscount = 0
+		local bestProfDisc = 0
 		for profId, profDef in pairs(config.Professions) do
-			local disc = profDef.UpgradeEnergyDiscount or 0
-			if disc > bestDiscount and survivorRegistryLogic.ContributorsHaveProfession(survivorRegistryState, contributorIds, profId) then
-				bestDiscount = disc
+			local d = profDef.UpgradeEnergyDiscount or 0
+			if d > bestProfDisc and survivorRegistryLogic.ContributorsHaveProfession(survivorRegistryState, contributorIds, profId) then
+				bestProfDisc = d
 			end
 		end
-		if bestDiscount > 0 then
-			return math.max(1, baseCost - bestDiscount)
-		end
+		discount += bestProfDisc
 	end
-	return baseCost
+	return math.max(1, baseCost - discount)
 end
 
+-- Check active project conflict on same target
+local function hasActiveProjectForTarget(state: ShelterState, kind: ProjectKind, targetId: string): boolean
+	for _, proj in pairs(state.Projects) do
+		if
+			proj.ProjectKind == kind
+			and proj.TargetId == targetId
+			and (proj.Status == "Planned" or proj.Status == "InProgress" or proj.Status == "Paused")
+		then
+			return true
+		end
+	end
+	return false
+end
+
+-- Apply concrete gameplay benefit when a ConstructionProject finishes
+local function applyCompletedProjectEffect(
+	state: ShelterState,
+	inventoryLogic: any,
+	inventoryState: any,
+	proj: ConstructionProject,
+	config: any
+): string
+	if proj.ProjectKind == "RoomUpgrade" then
+		local room = state.Rooms[proj.TargetId]
+		local rSpec = findRoomConfig(config, proj.TargetId)
+		if room then
+			room.IsUnlocked = true
+			room.Level = proj.TargetLevel
+			if proj.TargetId == "blocked_room" and state.UpgradeLevels.blocked_room_unlock ~= nil then
+				state.UpgradeLevels.blocked_room_unlock = math.max(1, state.UpgradeLevels.blocked_room_unlock)
+			end
+			local lvSpec = rSpec and rSpec.LevelUpgrades and rSpec.LevelUpgrades[proj.TargetLevel]
+			if lvSpec then
+				if lvSpec.ContainerBonus then
+					local cb = lvSpec.ContainerBonus
+					local c = inventoryState.Containers[cb.Id]
+					if c then
+						inventoryLogic.SetContainerCapacity(inventoryState, cb.Id, c.Capacity + cb.Slots)
+					end
+				end
+				if lvSpec.OccupancyBonus then
+					room.OccupancyBonus += lvSpec.OccupancyBonus
+				end
+				if lvSpec.DefenseBonus then
+					room.DefenseLevel += lvSpec.DefenseBonus
+				end
+			end
+			return string.format("%s reached Level %d!", room.DisplayName, room.Level)
+		end
+	elseif proj.ProjectKind == "NamedUpgrade" then
+		local def = config.Shelter.Upgrades and config.Shelter.Upgrades[proj.TargetId]
+		state.UpgradeLevels[proj.TargetId] = proj.TargetLevel
+		if def and def.TargetContainerId and def.CapacityBonusPerLevel then
+			local c = inventoryState.Containers[def.TargetContainerId]
+			if c then
+				local newCap = c.Capacity + def.CapacityBonusPerLevel
+				inventoryLogic.SetContainerCapacity(inventoryState, def.TargetContainerId, newCap)
+				return string.format("%s Lv%d complete! %s capacity increased to %d slots.", def.DisplayName, proj.TargetLevel, c.DisplayName, newCap)
+			end
+		elseif def and def.UnlocksRoomId then
+			ShelterLogic.UnlockRoom(state, def.UnlocksRoomId)
+			local r = state.Rooms[def.UnlocksRoomId]
+			return string.format("%s complete! %s is now unlocked.", def.DisplayName, if r then r.DisplayName else def.UnlocksRoomId)
+		end
+	elseif proj.ProjectKind == "Defense" then
+		local key = tostring(proj.DefenseKind) .. ":" .. proj.TargetId
+		local existing = state.Defenses[key]
+		if not existing then
+			state.Defenses[key] = {
+				Id = key,
+				DefenseKind = proj.DefenseKind :: any,
+				TargetId = proj.TargetId,
+				Level = proj.TargetLevel,
+				Condition = "Intact",
+			}
+		else
+			existing.Level = proj.TargetLevel
+			existing.Condition = "Intact"
+		end
+		if proj.DefenseKind == "room_reinforcement" and state.Rooms[proj.TargetId] then
+			state.Rooms[proj.TargetId].DefenseLevel = proj.TargetLevel
+		end
+		return string.format("%s built on %s (Lv%d)!", proj.DisplayName, proj.TargetId, proj.TargetLevel)
+	elseif proj.ProjectKind == "Repair" then
+		local room = state.Rooms[proj.TargetId]
+		if room then
+			room.Condition = "Intact"
+			return string.format("Repaired %s to Intact (Level %d preserved)!", room.DisplayName, room.Level)
+		end
+	end
+	return proj.DisplayName .. " completed!"
+end
+
+-- 1. Start a Construction Project (reserves materials + reusable tools atomically; supports multi-day labor)
+function ShelterLogic.StartConstructionProject(
+	state: ShelterState,
+	inventoryLogic: any,
+	inventoryState: any,
+	projectKind: ProjectKind,
+	targetId: string,
+	actorPlayerKey: string,
+	catalog: any,
+	config: any,
+	matchState: any?,
+	defenseKind: string?
+): (boolean, string, ConstructionProject?)
+	if not ShelterLogic.IsHost(state, actorPlayerKey) then
+		return false, "Only the shelter host can start construction projects", nil
+	end
+	if not ShelterLogic.IsShelterFunctionAvailable(state, "host_controls", matchState) then
+		return false, "Shelter management (Living Room) is currently unavailable", nil
+	end
+	if hasActiveProjectForTarget(state, projectKind, targetId) then
+		return false, "An active construction project already exists for this target", nil
+	end
+
+	local requirements: { any } = {}
+	local baseLabor = 1
+	local targetLevel = 1
+	local displayName = targetId
+	local targetRoomId: string? = nil
+
+	if projectKind == "RoomUpgrade" then
+		local room = state.Rooms[targetId]
+		local rSpec = findRoomConfig(config, targetId)
+		if not room or not rSpec then
+			return false, "Unknown room ID", nil
+		end
+		if room.Level >= 3 then
+			return false, room.DisplayName .. " is already at max Level 3", nil
+		end
+		targetLevel = room.Level + 1
+		local lvSpec = rSpec.LevelUpgrades and rSpec.LevelUpgrades[targetLevel]
+		if not lvSpec then
+			return false, "No upgrade definition for " .. room.DisplayName .. " Level " .. tostring(targetLevel), nil
+		end
+		if lvSpec.FutureOnly then
+			return false, room.DisplayName .. " Level " .. tostring(targetLevel) .. " is reserved for a future milestone", nil
+		end
+		requirements = lvSpec.Requirements
+		baseLabor = lvSpec.LaborCost or 3
+		displayName = string.format("%s -> Lv%d", room.DisplayName, targetLevel)
+		targetRoomId = if room.IsUnlocked then room.Id else "living_room"
+	elseif projectKind == "NamedUpgrade" then
+		local def, nxt, err = ShelterLogic.GetUpgradeNextLevelSpec(state, targetId, config)
+		if not def then
+			return false, err or "Invalid upgrade", nil
+		end
+		if not def.UnlocksRoomId and def.TargetRoomId then
+			local ok, reason = ShelterLogic.IsRoomFunctionallyAvailable(state, def.TargetRoomId, matchState)
+			if not ok then
+				return false, "Target room unavailable: " .. reason, nil
+			end
+		end
+		targetLevel = nxt
+		requirements = def.Levels[nxt].Requirements
+		baseLabor = def.LaborCost or def.FutureLaborCost or 2
+		displayName = string.format("%s Lv%d", def.DisplayName, nxt)
+		targetRoomId = if def.UnlocksRoomId then "living_room" else def.TargetRoomId
+	elseif projectKind == "Defense" then
+		local dSpec = defenseKind and config.Shelter.Defenses and config.Shelter.Defenses[defenseKind]
+		if not dSpec then
+			return false, "Unknown defense type", nil
+		end
+		local key = tostring(defenseKind) .. ":" .. targetId
+		local cur = state.Defenses[key]
+		local curLv = if cur then cur.Level else 0
+		if curLv >= dSpec.MaxLevel then
+			return false, dSpec.DisplayName .. " is already at max level", nil
+		end
+		targetLevel = curLv + 1
+		requirements = dSpec.Requirements
+		baseLabor = dSpec.LaborCost or 2
+		displayName = string.format("%s (%s) Lv%d", dSpec.DisplayName, targetId, targetLevel)
+		targetRoomId = if state.Rooms[targetId] then targetId else "living_room"
+	elseif projectKind == "Repair" then
+		local room = state.Rooms[targetId]
+		if not room or not room.IsUnlocked then
+			return false, "Cannot repair locked or unknown room", nil
+		end
+		if room.Condition == "Intact" then
+			return false, room.DisplayName .. " is already intact", nil
+		end
+		requirements = ShelterLogic.GetRoomRepairRequirements(state, targetId, config) or {}
+		baseLabor = config.Shelter.MaintenanceLaborCost or 1
+		targetLevel = room.Level
+		displayName = "Repair " .. room.DisplayName
+		targetRoomId = room.Id
+	else
+		return false, "Unsupported project kind", nil
+	end
+
+	-- Apply Workshop labor discount if Workshop is unlocked & usable
+	local wsDiscount = ShelterLogic.GetWorkshopLaborDiscount(state, matchState)
+	local totalLabor = math.max(1, baseLabor - wsDiscount)
+
+	local accessFilter = ShelterLogic.MakeContainerAccessFilter(state, matchState)
+	local resId: string? = nil
+	if #requirements > 0 then
+		local resOk, resMsg, createdResId = inventoryLogic.ReserveResources(
+			inventoryState,
+			displayName,
+			requirements,
+			catalog,
+			accessFilter
+		)
+		if not resOk or not createdResId then
+			return false, resMsg, nil
+		end
+		resId = createdResId
+	end
+
+	state.NextProjectCounter += 1
+	local projId = string.format("proj_%04d", state.NextProjectCounter)
+	local proj: ConstructionProject = {
+		ProjectId = projId,
+		ProjectKind = projectKind,
+		TargetId = targetId,
+		TargetRoomId = targetRoomId,
+		TargetLevel = targetLevel,
+		DefenseKind = defenseKind,
+		DisplayName = displayName,
+		Status = "Planned",
+		ReservationId = resId,
+		TotalLabor = totalLabor,
+		CompletedLabor = 0,
+		CarpenterDiscountApplied = false,
+		AssignedSurvivorIds = {},
+	}
+	state.Projects[projId] = proj
+	table.insert(state.ProjectOrder, projId)
+	return true, string.format("Started project %s (%dE labor required).", displayName, totalLabor), proj
+end
+
+-- 2. Contribute Labor to an active Construction Project (supports partial multi-day progress & completion)
+function ShelterLogic.ContributeProjectLabor(
+	state: ShelterState,
+	inventoryLogic: any,
+	inventoryState: any,
+	projectId: string,
+	contributorIds: { string },
+	laborAmount: number?,
+	catalog: any,
+	config: any,
+	matchState: any?,
+	regLogic: any,
+	regState: any
+): (boolean, string, boolean)
+	local proj = state.Projects[projectId]
+	if not proj then
+		return false, "Project not found", false
+	end
+	if proj.Status == "Completed" then
+		return false, "Project is already completed", false
+	end
+	if proj.Status == "Cancelled" then
+		return false, "Project has been cancelled", false
+	end
+
+	-- Verify reserved storage is still accessible; if not, pause safely without deleting items
+	local accessFilter = ShelterLogic.MakeContainerAccessFilter(state, matchState)
+	if proj.ReservationId then
+		local res = inventoryState.Reservations[proj.ReservationId]
+		if res then
+			for _, alloc in ipairs(res.Allocations) do
+				if not accessFilter(alloc.ContainerId) then
+					proj.Status = "Paused"
+					return false, "Project paused: reserved storage container is currently inaccessible", false
+				end
+			end
+		end
+	end
+
+	-- Reject workers who have a conflicting active assignment on a different project
+	for _, sid in ipairs(contributorIds) do
+		local rec = regLogic.Get(regState, sid)
+		if rec and rec.ActiveProjectId and rec.ActiveProjectId ~= projectId then
+			return false, rec.DisplayName .. " is already assigned to another active project", false
+		end
+	end
+
+	-- Apply Carpenter discount once per project ONLY if a contributor with >0E is a Carpenter
+	if not proj.CarpenterDiscountApplied and regLogic.ContributorsHaveProfession(regState, contributorIds, "Carpenter") then
+		proj.CarpenterDiscountApplied = true
+		proj.TotalLabor = math.max(proj.CompletedLabor + 1, proj.TotalLabor - 1)
+	end
+
+	local remainingNeeded = math.max(0, proj.TotalLabor - proj.CompletedLabor)
+	if remainingNeeded <= 0 then
+		return false, "Project has no remaining labor", false
+	end
+
+	-- Compute available Energy across selected contributors
+	local _, availMsg, totalAvail = regLogic.CanSpendEnergy(regState, contributorIds, 1, "Home")
+	if totalAvail <= 0 then
+		return false, availMsg, false
+	end
+
+	local desired = if laborAmount and laborAmount > 0 then math.floor(laborAmount) else totalAvail
+	local toSpend = math.min(desired, totalAvail, remainingNeeded)
+	if toSpend <= 0 then
+		return false, "No eligible Energy to contribute", false
+	end
+
+	-- Spend Energy and strictly verify success
+	local spendOk, spendMsg = regLogic.SpendEnergy(
+		regState,
+		contributorIds,
+		toSpend,
+		"ConstructionWork",
+		proj.TargetRoomId,
+		"Home"
+	)
+	if not spendOk then
+		return false, spendMsg, false
+	end
+
+	-- Record worker assignment on project
+	for _, sid in ipairs(contributorIds) do
+		local rec = regLogic.Get(regState, sid)
+		if rec and rec.Survival.IsAlive and rec.IsPresent then
+			rec.ActiveProjectId = projectId
+			if not table.find(proj.AssignedSurvivorIds, sid) then
+				table.insert(proj.AssignedSurvivorIds, sid)
+			end
+		end
+	end
+
+	proj.CompletedLabor += toSpend
+	proj.Status = "InProgress"
+
+	-- Check completion
+	if proj.CompletedLabor >= proj.TotalLabor then
+		if proj.ReservationId then
+			local comOk, comMsg = inventoryLogic.CommitReservation(inventoryState, proj.ReservationId, catalog, accessFilter)
+			if not comOk then
+				proj.Status = "Paused"
+				return false, "Project paused on commit: " .. comMsg, false
+			end
+			proj.ReservationId = nil
+		end
+
+		proj.Status = "Completed"
+		regLogic.ClearProjectAssignment(regState, projectId)
+		local effectMsg = applyCompletedProjectEffect(state, inventoryLogic, inventoryState, proj, config)
+		return true, effectMsg, true
+	end
+
+	return true, string.format(
+		"Contributed %dE to %s (%d / %dE complete).",
+		toSpend,
+		proj.DisplayName,
+		proj.CompletedLabor,
+		proj.TotalLabor
+	), false
+end
+
+-- 3. Cancel a Construction Project (releases unused reserved materials; already-spent Energy is NOT refunded)
+function ShelterLogic.CancelConstructionProject(
+	state: ShelterState,
+	inventoryLogic: any,
+	inventoryState: any,
+	projectId: string,
+	actorPlayerKey: string,
+	regLogic: any?,
+	regState: any?
+): (boolean, string)
+	if not ShelterLogic.IsHost(state, actorPlayerKey) then
+		return false, "Only the shelter host can cancel construction projects"
+	end
+	local proj = state.Projects[projectId]
+	if not proj then
+		return false, "Project not found"
+	end
+	if proj.Status == "Completed" or proj.Status == "Cancelled" then
+		return false, "Project cannot be cancelled in its current state"
+	end
+
+	if proj.ReservationId then
+		inventoryLogic.ReleaseReservation(inventoryState, proj.ReservationId)
+		proj.ReservationId = nil
+	end
+	proj.Status = "Cancelled"
+	if regLogic and regState then
+		regLogic.ClearProjectAssignment(regState, projectId)
+	end
+	return true, string.format("Cancelled %s (reserved materials released; %dE spent labor is not refunded).", proj.DisplayName, proj.CompletedLabor)
+end
+
+-- Legacy/convenience Upgrade API (routes cleanly through server-defined requirements + ConstructionProject)
 function ShelterLogic.GetUpgradeNextLevelSpec(state: ShelterState, upgradeId: string, config: any): (any?, number, string?)
 	local upgradeDef = config.Shelter.Upgrades and config.Shelter.Upgrades[upgradeId]
 	if not upgradeDef then
@@ -335,8 +795,7 @@ function ShelterLogic.GetUpgradeNextLevelSpec(state: ShelterState, upgradeId: st
 		return nil, currentLevel, upgradeDef.DisplayName .. " is already at maximum level"
 	end
 	local nextLevel = currentLevel + 1
-	local levelSpec = upgradeDef.Levels and upgradeDef.Levels[nextLevel]
-	if not levelSpec then
+	if not (upgradeDef.Levels and upgradeDef.Levels[nextLevel]) then
 		return nil, currentLevel, "Missing level definition"
 	end
 	return upgradeDef, nextLevel, nil
@@ -358,16 +817,13 @@ function ShelterLogic.CanApplyUpgrade(
 	if not ShelterLogic.IsHost(state, actorPlayerKey) then
 		return false, "Only the shelter host can perform structural upgrades"
 	end
-
 	local upgradeDef, nextLevel, err = ShelterLogic.GetUpgradeNextLevelSpec(state, upgradeId, config)
 	if not upgradeDef then
 		return false, err or "Invalid upgrade"
 	end
-
 	if not ShelterLogic.IsShelterFunctionAvailable(state, "host_controls", matchState) then
 		return false, "Shelter management (Living Room) is currently unavailable"
 	end
-
 	if not upgradeDef.UnlocksRoomId and upgradeDef.TargetRoomId then
 		local roomAvail, roomReason = ShelterLogic.IsRoomFunctionallyAvailable(state, upgradeDef.TargetRoomId, matchState)
 		if not roomAvail then
@@ -382,22 +838,18 @@ function ShelterLogic.CanApplyUpgrade(
 		return false, "Insufficient accessible resources: " .. table.concat(missing, ", ")
 	end
 
-	-- Validate labor Energy when SurvivorRegistry is active (Version 0.4.0)
 	if survivorRegistryLogic and survivorRegistryState then
 		local laborCost = ShelterLogic.GetEffectiveUpgradeLaborCost(
 			upgradeDef,
 			survivorRegistryLogic,
 			survivorRegistryState,
 			contributorIds,
-			config
+			config,
+			state,
+			matchState
 		)
 		if laborCost > 0 then
-			local energyOk, energyMsg = survivorRegistryLogic.CanSpendEnergy(
-				survivorRegistryState,
-				contributorIds or {},
-				laborCost,
-				"Home"
-			)
+			local energyOk, energyMsg = survivorRegistryLogic.CanSpendEnergy(survivorRegistryState, contributorIds or {}, laborCost, "Home")
 			if not energyOk then
 				return false, energyMsg
 			end
@@ -421,115 +873,48 @@ function ShelterLogic.ApplyUpgrade(
 	contributorIds: { string }?
 ): (boolean, string)
 	local canOk, canMsg = ShelterLogic.CanApplyUpgrade(
-		state,
-		inventoryLogic,
-		inventoryState,
-		upgradeId,
-		actorPlayerKey,
-		catalog,
-		config,
-		matchState,
-		survivorRegistryLogic,
-		survivorRegistryState,
-		contributorIds
+		state, inventoryLogic, inventoryState, upgradeId, actorPlayerKey, catalog, config, matchState,
+		survivorRegistryLogic, survivorRegistryState, contributorIds
 	)
 	if not canOk then
 		return false, canMsg
 	end
 
-	local upgradeDef, nextLevel = ShelterLogic.GetUpgradeNextLevelSpec(state, upgradeId, config)
-	local levelSpec = upgradeDef.Levels[nextLevel]
-	local accessFilter = ShelterLogic.MakeContainerAccessFilter(state, matchState)
-
-	-- Validate Energy once more before reserving resources so failed labor never touches materials
-	local laborCost = 0
-	if survivorRegistryLogic and survivorRegistryState then
-		laborCost = ShelterLogic.GetEffectiveUpgradeLaborCost(
-			upgradeDef,
-			survivorRegistryLogic,
-			survivorRegistryState,
-			contributorIds,
-			config
-		)
-		if laborCost > 0 then
-			local energyOk, energyMsg = survivorRegistryLogic.CanSpendEnergy(
-				survivorRegistryState,
-				contributorIds or {},
-				laborCost,
-				"Home"
-			)
-			if not energyOk then
-				return false, energyMsg
-			end
-		end
-	end
-
-	-- Atomically reserve and commit using server-defined requirements (consumes materials, preserves reusable tools)
-	local resOk, resMsg, resId = inventoryLogic.ReserveResources(
-		inventoryState,
-		upgradeDef.DisplayName .. " Lv" .. tostring(nextLevel),
-		levelSpec.Requirements,
-		catalog,
-		accessFilter
+	local startOk, startMsg, proj = ShelterLogic.StartConstructionProject(
+		state, inventoryLogic, inventoryState, "NamedUpgrade", upgradeId, actorPlayerKey, catalog, config, matchState
 	)
-	if not resOk or not resId then
-		return false, resMsg
+	if not startOk or not proj then
+		return false, startMsg
 	end
 
-	local commitOk, commitMsg = inventoryLogic.CommitReservation(inventoryState, resId, catalog, accessFilter)
-	if not commitOk then
-		inventoryLogic.ReleaseReservation(inventoryState, resId)
-		return false, commitMsg
-	end
-
-	-- Spend Energy after resource commit succeeds
-	if survivorRegistryLogic and survivorRegistryState and laborCost > 0 then
-		local assignKind = if upgradeDef.UnlocksRoomId then "RoomUnlockWork" else "UpgradeWork"
-		local targetLoc = if upgradeDef.UnlocksRoomId then "living_room" else upgradeDef.TargetRoomId
-		survivorRegistryLogic.SpendEnergy(
-			survivorRegistryState,
-			contributorIds or {},
-			laborCost,
-			assignKind,
-			targetLoc,
-			"Home"
+	if survivorRegistryLogic and survivorRegistryState then
+		local contribOk, contribMsg, completed = ShelterLogic.ContributeProjectLabor(
+			state, inventoryLogic, inventoryState, proj.ProjectId, contributorIds or {}, nil,
+			catalog, config, matchState, survivorRegistryLogic, survivorRegistryState
 		)
-	end
-
-	-- Apply concrete gameplay benefit
-	state.UpgradeLevels[upgradeId] = nextLevel
-
-	if upgradeDef.TargetContainerId and upgradeDef.CapacityBonusPerLevel then
-		local container = inventoryState.Containers[upgradeDef.TargetContainerId]
-		if container then
-			local newCap = container.Capacity + upgradeDef.CapacityBonusPerLevel
-			inventoryLogic.SetContainerCapacity(inventoryState, upgradeDef.TargetContainerId, newCap)
-			return true, string.format(
-				"%s Lv%d complete (%dE spent)! %s capacity increased to %d slots.",
-				upgradeDef.DisplayName,
-				nextLevel,
-				laborCost,
-				container.DisplayName,
-				newCap
-			)
+		if not contribOk or not completed then
+			ShelterLogic.CancelConstructionProject(state, inventoryLogic, inventoryState, proj.ProjectId, actorPlayerKey, survivorRegistryLogic, survivorRegistryState)
+			return false, contribMsg
 		end
+		return true, contribMsg
+	else
+		-- Legacy 0.3.0 call without SurvivorRegistry: commit immediately
+		local accessFilter = ShelterLogic.MakeContainerAccessFilter(state, matchState)
+		if proj.ReservationId then
+			local comOk, comMsg = inventoryLogic.CommitReservation(inventoryState, proj.ReservationId, catalog, accessFilter)
+			if not comOk then
+				ShelterLogic.CancelConstructionProject(state, inventoryLogic, inventoryState, proj.ProjectId, actorPlayerKey)
+				return false, comMsg
+			end
+			proj.ReservationId = nil
+		end
+		proj.CompletedLabor = proj.TotalLabor
+		proj.Status = "Completed"
+		return true, applyCompletedProjectEffect(state, inventoryLogic, inventoryState, proj, config)
 	end
-
-	if upgradeDef.UnlocksRoomId then
-		ShelterLogic.UnlockRoom(state, upgradeDef.UnlocksRoomId)
-		local room = state.Rooms[upgradeDef.UnlocksRoomId]
-		return true, string.format(
-			"%s complete (%dE spent)! %s is now unlocked.",
-			upgradeDef.DisplayName,
-			laborCost,
-			if room then room.DisplayName else upgradeDef.UnlocksRoomId
-		)
-	end
-
-	return true, string.format("%s Lv%d complete (%dE spent)!", upgradeDef.DisplayName, nextLevel, laborCost)
 end
 
--- Shelter Maintenance (restores Damaged / Unusable rooms using labor + repair materials; Mechanic saves wood on Damaged)
+-- Shelter Maintenance (restores Damaged/Unusable rooms while preserving Level; Mechanic saves wood on Damaged)
 function ShelterLogic.ApplyRoomMaintenance(
 	state: ShelterState,
 	inventoryLogic: any,
@@ -562,34 +947,23 @@ function ShelterLogic.ApplyRoomMaintenance(
 
 	local baseReqs = ShelterLogic.GetRoomRepairRequirements(state, roomId, config) or {}
 	local reqsToUse = baseReqs
-	-- Mechanic profession modifier: repairing a Damaged (non-Unusable) room saves consumable wood
 	if room.Condition == "Damaged" and config.Professions then
-		local hasMechanicBonus = false
 		for profId, profDef in pairs(config.Professions) do
 			if profDef.MaintenanceSavesMaterialOnDamaged and survivorRegistryLogic.ContributorsHaveProfession(survivorRegistryState, contributorIds, profId) then
-				hasMechanicBonus = true
-				break
-			end
-		end
-		if hasMechanicBonus then
-			reqsToUse = {}
-			for _, r in ipairs(baseReqs) do
-				if r.Reusable then
-					table.insert(reqsToUse, r)
+				reqsToUse = {}
+				for _, r in ipairs(baseReqs) do
+					if r.Reusable then
+						table.insert(reqsToUse, r)
+					end
 				end
+				break
 			end
 		end
 	end
 
 	local accessFilter = ShelterLogic.MakeContainerAccessFilter(state, matchState)
 	if #reqsToUse > 0 then
-		local resOk, resMsg, resId = inventoryLogic.ReserveResources(
-			inventoryState,
-			"Repair " .. room.DisplayName,
-			reqsToUse,
-			catalog,
-			accessFilter
-		)
+		local resOk, resMsg, resId = inventoryLogic.ReserveResources(inventoryState, "Repair " .. room.DisplayName, reqsToUse, catalog, accessFilter)
 		if not resOk or not resId then
 			return false, resMsg
 		end
@@ -600,9 +974,12 @@ function ShelterLogic.ApplyRoomMaintenance(
 		end
 	end
 
-	survivorRegistryLogic.SpendEnergy(survivorRegistryState, contributorIds, laborCost, "ShelterMaintenance", roomId, "Home")
+	local spendOk, spendMsg = survivorRegistryLogic.SpendEnergy(survivorRegistryState, contributorIds, laborCost, "ShelterMaintenance", roomId, "Home")
+	if not spendOk then
+		return false, spendMsg
+	end
 	room.Condition = "Intact"
-	return true, string.format("Repaired %s to Intact (%dE spent)!", room.DisplayName, laborCost)
+	return true, string.format("Repaired %s to Intact (Level %d preserved, %dE spent)!", room.DisplayName, room.Level, laborCost)
 end
 
 return ShelterLogic

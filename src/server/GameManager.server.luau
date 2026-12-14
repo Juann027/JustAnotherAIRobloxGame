@@ -18,6 +18,7 @@ local Config = require(Shared:WaitForChild("Config"))
 local ItemCatalog = require(Shared:WaitForChild("ItemCatalog"))
 local InventoryLogic = require(Shared:WaitForChild("InventoryLogic"))
 local ShelterLogic = require(Shared:WaitForChild("ShelterLogic"))
+local ProductionLogic = require(Shared:WaitForChild("ProductionLogic"))
 local SurvivalLogic = require(Shared:WaitForChild("SurvivalLogic"))
 local SurvivorRegistry = require(Shared:WaitForChild("SurvivorRegistry"))
 local MatchStateLogic = require(Shared:WaitForChild("MatchStateLogic"))
@@ -51,6 +52,7 @@ local RequestDevActionRemote = getOrCreateRemote("RequestDevAction")
 local RequestInventoryActionRemote = getOrCreateRemote("RequestInventoryAction")
 local RequestShelterActionRemote = getOrCreateRemote("RequestShelterAction")
 local RequestSurvivorActionRemote = getOrCreateRemote("RequestSurvivorAction")
+local RequestProductionActionRemote = getOrCreateRemote("RequestProductionAction")
 local ContainerOpenedRemote = getOrCreateRemote("ContainerOpened")
 
 -- Authoritative State (Single Source of Truth)
@@ -58,6 +60,7 @@ local world = WorldBuilder.BuildAll()
 local matchState = MatchStateLogic.New(Config, Config.DefaultDevFastMode)
 local inventoryState = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
 local shelterState = ShelterLogic.New(Config)
+local productionState = ProductionLogic.New(Config)
 local survivorRegistry = SurvivorRegistry.New()
 local playerJoinOrder: { string } = {}
 local rateLimitTimestamps: { [string]: number } = {}
@@ -195,6 +198,7 @@ local function syncShelterVisuals()
 	if blockedRoom then
 		WorldBuilder.ApplyBlockedRoomVisual(world, blockedRoom.IsUnlocked)
 	end
+	WorldBuilder.SyncRoomBarriers(world, shelterState)
 	for containerId, rig in pairs(world.Containers) do
 		local container = inventoryState.Containers[containerId]
 		if container then
@@ -359,20 +363,70 @@ local function buildShelterPayloadForPlayer(player: Player)
 		local room = shelterState.Rooms[roomId]
 		if room then
 			local isAvail, unavailReason = ShelterLogic.IsRoomFunctionallyAvailable(shelterState, roomId, matchState)
+			local nextLv = room.Level + 1
+			local nextSpec = nil
+			for _, rs in ipairs(Config.Shelter.Rooms) do
+				if rs.Id == roomId and rs.LevelUpgrades and rs.LevelUpgrades[nextLv] then
+					nextSpec = rs.LevelUpgrades[nextLv]
+					break
+				end
+			end
 			table.insert(roomsList, {
 				Id = room.Id,
+				FloorId = room.FloorId,
 				RoomType = room.RoomType,
 				DisplayName = room.DisplayName,
 				IsUnlocked = room.IsUnlocked,
+				Level = room.Level,
 				Condition = room.Condition,
+				DefenseLevel = room.DefenseLevel,
+				OccupancyBonus = room.OccupancyBonus,
 				IsExposed = ShelterLogic.IsRoomExposed(shelterState, roomId, matchState),
 				IsAvailable = isAvail,
 				UnavailableReason = if isAvail then "" else unavailReason,
 				ContainerIds = room.ContainerIds,
 				Functions = room.Functions,
 				RepairRequirements = ShelterLogic.GetRoomRepairRequirements(shelterState, roomId, Config),
+				NextLevelSpec = if nextSpec
+					then {
+						TargetLevel = nextLv,
+						LaborCost = nextSpec.LaborCost,
+						Requirements = nextSpec.Requirements,
+						Benefit = nextSpec.Benefit,
+						FutureOnly = nextSpec.FutureOnly == true,
+					}
+					else nil,
 			})
 		end
+	end
+
+	local projectsList = {}
+	for _, pid in ipairs(shelterState.ProjectOrder) do
+		local proj = shelterState.Projects[pid]
+		if proj then
+			table.insert(projectsList, {
+				ProjectId = proj.ProjectId,
+				ProjectKind = proj.ProjectKind,
+				TargetId = proj.TargetId,
+				TargetLevel = proj.TargetLevel,
+				DisplayName = proj.DisplayName,
+				Status = proj.Status,
+				TotalLabor = proj.TotalLabor,
+				CompletedLabor = proj.CompletedLabor,
+				AssignedSurvivorIds = proj.AssignedSurvivorIds,
+			})
+		end
+	end
+
+	local defensesList = {}
+	for _, d in pairs(shelterState.Defenses) do
+		table.insert(defensesList, {
+			Id = d.Id,
+			DefenseKind = d.DefenseKind,
+			TargetId = d.TargetId,
+			Level = d.Level,
+			Condition = d.Condition,
+		})
 	end
 
 	local upgradeIds = {}
@@ -415,13 +469,32 @@ local function buildShelterPayloadForPlayer(player: Player)
 	return {
 		ShelterId = shelterState.ShelterId,
 		DisplayName = shelterState.DisplayName,
+		Floors = Config.Shelter.Floors,
 		HostPlayerKey = shelterState.HostPlayerKey,
 		HostName = hostName,
 		IsHost = ShelterLogic.IsHost(shelterState, key),
 		Occupancy = recStatus.Occupancy,
 		Recruitment = recStatus,
 		Rooms = roomsList,
+		Projects = projectsList,
+		Defenses = defensesList,
 		Upgrades = upgradesList,
+	}
+end
+
+local function buildProductionPayload()
+	local gSpec, gLv = ProductionLogic.GetGardenSpec(shelterState, Config)
+	local wcSpec, wcLv = ProductionLogic.GetWaterCollectorSpec(shelterState, Config)
+	return {
+		GardenLevel = gLv,
+		GardenMaxPlots = if gSpec then gSpec.MaxPlots else 0,
+		GardenBaseYield = if gSpec then gSpec.BaseYield else 0,
+		GardenPlots = productionState.GardenPlots,
+		WaterCollectorLevel = wcLv,
+		WaterStored = productionState.WaterCollector.StoredWater,
+		WaterCapacity = if wcSpec then wcSpec.InternalCapacity else 0,
+		WaterDailyYield = if wcSpec then wcSpec.DailyYield else 0,
+		WaterCollectionActive = productionState.WaterCollector.CollectionActive,
 	}
 end
 
@@ -509,6 +582,7 @@ local function buildStatePayloadForPlayer(player: Player)
 		ShelterOverview = overview,
 		ShelterStock = overview.AccessibleByCategory,
 		Shelter = buildShelterPayloadForPlayer(player),
+		Production = buildProductionPayload(),
 		Survivors = buildRosterPayload(),
 		LocalSurvivorId = humanRec.SurvivorId,
 		TeamEnergy = {
@@ -641,6 +715,7 @@ local function restartMatch(initiatedBy: Player?)
 	MatchStateLogic.Reset(matchState, Config)
 	InventoryLogic.Reset(inventoryState)
 	ShelterLogic.Reset(shelterState, Config)
+	ProductionLogic.Reset(productionState, Config)
 	SurvivorRegistry.Reset(survivorRegistry, Config)
 	world.DroppedItemsFolder:ClearAllChildren()
 
@@ -987,6 +1062,53 @@ RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payloa
 		else
 			notifyPlayer(player, msg, "Warning")
 		end
+	elseif action == "StartProject" then
+		if not isInShelterPhase() then return end
+		local pKind = (payload :: any).ProjectKind
+		local targetId = (payload :: any).TargetId
+		local defenseKind = if typeof((payload :: any).DefenseKind) == "string" then (payload :: any).DefenseKind else nil
+		if typeof(pKind) ~= "string" or typeof(targetId) ~= "string" then return end
+		local ok, msg = ShelterLogic.StartConstructionProject(
+			shelterState, InventoryLogic, inventoryState, pKind :: any, targetId, key, ItemCatalog, Config, matchState, defenseKind
+		)
+		if ok then
+			syncShelterVisuals()
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "ContributeProject" then
+		if not isInShelterPhase() then return end
+		local projectId = (payload :: any).ProjectId
+		local laborAmt = if typeof((payload :: any).LaborAmount) == "number" then (payload :: any).LaborAmount else nil
+		if typeof(projectId) ~= "string" then return end
+		local contributors = sanitizeContributorIds(player, (payload :: any).ContributorIds)
+		local ok, msg = ShelterLogic.ContributeProjectLabor(
+			shelterState, InventoryLogic, inventoryState, projectId, contributors, laborAmt,
+			ItemCatalog, Config, matchState, SurvivorRegistry, survivorRegistry
+		)
+		if ok then
+			syncShelterVisuals()
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "CancelProject" then
+		if not isInShelterPhase() then return end
+		local projectId = (payload :: any).ProjectId
+		if typeof(projectId) ~= "string" then return end
+		local ok, msg = ShelterLogic.CancelConstructionProject(
+			shelterState, InventoryLogic, inventoryState, projectId, key, SurvivorRegistry, survivorRegistry
+		)
+		if ok then
+			syncShelterVisuals()
+			notifyAll(player.Name .. ": " .. msg, "Info")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
 	elseif action == "ApplyMaintenance" then
 		if not isInShelterPhase() then return end
 		local roomId = (payload :: any).RoomId
@@ -1110,6 +1232,61 @@ RequestSurvivorActionRemote.OnServerEvent:Connect(function(player: Player, paylo
 	end
 end)
 
+-- Production Remote (Garden planting/harvesting & Water Collector transfer — Version 0.5.0)
+RequestProductionActionRemote.OnServerEvent:Connect(function(player: Player, payload: unknown)
+	if not checkRateLimit(player, "Production") or typeof(payload) ~= "table" or matchState.Phase == Config.Phases.MatchEnd then
+		return
+	end
+	if not isInShelterPhase() or not isPlayerAliveAndActive(player) then
+		return
+	end
+	local action = (payload :: any).Action
+	if typeof(action) ~= "string" then return end
+
+	if action == "PlantGarden" then
+		local contributors = sanitizeContributorIds(player, (payload :: any).ContributorIds)
+		local ok, msg = ProductionLogic.PlantGardenPlot(
+			productionState, shelterState, ShelterLogic, InventoryLogic, inventoryState,
+			SurvivorRegistry, survivorRegistry, contributors, ItemCatalog, Config, matchState
+		)
+		if ok then
+			syncShelterVisuals()
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "HarvestGarden" then
+		local plotId = (payload :: any).PlotId
+		local targetCid = (payload :: any).TargetContainerId
+		if typeof(plotId) ~= "string" or typeof(targetCid) ~= "string" then return end
+		local ok, msg = ProductionLogic.HarvestGardenPlot(
+			productionState, plotId, targetCid, shelterState, ShelterLogic, InventoryLogic, inventoryState,
+			ItemCatalog, Config, matchState
+		)
+		if ok then
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	elseif action == "CollectWater" then
+		local targetCid = (payload :: any).TargetContainerId
+		local amount = (payload :: any).Amount
+		if typeof(targetCid) ~= "string" or typeof(amount) ~= "number" then return end
+		local ok, msg = ProductionLogic.CollectWaterToContainer(
+			productionState, targetCid, amount, shelterState, ShelterLogic, InventoryLogic, inventoryState,
+			ItemCatalog, Config, matchState
+		)
+		if ok then
+			notifyAll(player.Name .. ": " .. msg, "Success")
+			broadcastState()
+		else
+			notifyPlayer(player, msg, "Warning")
+		end
+	end
+end)
+
 -- Restart & Dev Remotes
 RequestRestartRemote.OnServerEvent:Connect(function(player: Player)
 	if not checkRateLimit(player, "Restart") then return end
@@ -1148,6 +1325,33 @@ RequestDevActionRemote.OnServerEvent:Connect(function(player: Player, action: un
 			resolveDailyBoundaryForAll(true)
 		else
 			notifyPlayer(player, "Simulate Day End works while inside the shelter.", "Warning")
+		end
+	elseif action == "AdvanceDevDay" then
+		-- Authorized dev multi-day testing: resolves dusk rations -> increments day -> renews Dawn Energy -> advances single-clock production!
+		if isInShelterPhase() then
+			resolveDailyBoundaryForAll(true)
+			if matchState.Phase ~= Config.Phases.MatchEnd then
+				matchState.DayNumber += 1
+				SurvivorRegistry.RenewDailyEnergyAtDawn(survivorRegistry, matchState.DayNumber, Config)
+				local prodSum = ProductionLogic.AdvanceDayAtDawn(
+					productionState, matchState.DayNumber, shelterState, ShelterLogic, Config, matchState
+				)
+				MatchStateLogic.SetPhase(matchState, Config.Phases.Day, Config)
+				applyLightingForPhase(Config.Phases.Day)
+				syncShelterVisuals()
+				notifyAll(
+					string.format(
+						"[Dev] Dawn of Day %d! Energy renewed. Garden ready: +%d, Water collected: +%d.",
+						matchState.DayNumber,
+						prodSum.ReadyPlots,
+						prodSum.WaterAdded
+					),
+					"Info"
+				)
+				broadcastState()
+			end
+		else
+			notifyPlayer(player, "Advance Dev Day works while inside the shelter.", "Warning")
 		end
 	end
 end)

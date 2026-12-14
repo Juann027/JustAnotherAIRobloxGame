@@ -5,6 +5,12 @@ description: Server-authoritative shelter model, orthogonal room states, contain
 
 # Shelter Design Skill
 
+## Permanent Three-Floor Architecture & Room Progression
+- The house MUST have three distinct interior floors (**Ground Floor**, **Upper Floor**, **Basement**) plus **Exterior** production areas (Garden, Water Collection).
+- Every room supports individual upgrade progression: **Level 0 (Locked)** -> **Level 1 (Functional)** -> **Level 2 (Improved)** -> **Level 3 (Advanced)**.
+- **Condition is orthogonal to Upgrade Level**: a Level 3 room may become `Damaged` or `Unusable` without silently losing its upgrade level; repairs restore condition while preserving level and stored items.
+- **Three separate resource concepts**: **Energy** (daily survivor labor budget), **Stamina** (physical endurance), and **Electricity** (future electrical infrastructure) must NEVER be merged.
+
 ## Orthogonal Room State Model
 Never collapse independent room properties into one mutually exclusive enum. Track separately:
 - **Unlock State**: `Locked` vs `Unlocked` (e.g., `blocked_room` starts `Locked`).

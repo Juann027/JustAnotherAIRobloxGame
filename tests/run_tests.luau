@@ -17,6 +17,7 @@ local ShelterLogic = require("../src/shared/ShelterLogic")
 local SurvivalLogic = require("../src/shared/SurvivalLogic")
 local SurvivorRegistry = require("../src/shared/SurvivorRegistry")
 local MatchStateLogic = require("../src/shared/MatchStateLogic")
+local ProductionLogic = require("../src/shared/ProductionLogic")
 
 local passed = 0
 local failed = 0
@@ -607,6 +608,212 @@ runTest("Overcrowding, NPC deprivation productivity penalty, NPC death removing 
 	assertEq(SurvivorRegistry.GetLivingNpcCount(reg), 0, "Reset clears NPCs")
 	assertEq(reg.CompositionLocked, false, "Reset unlocks match composition")
 	assertEq(human.RemainingEnergy, 4, "Reset restores human Energy to 4E")
+end)
+
+-- 11. Version 0.5.0 Construction, 3-Floor Progression, Defenses & Production Tests
+runTest("Three-floor room registry, Lv 0-3 progression orthogonal to Condition, FutureOnly guard, and structural defenses", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
+	local human = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+
+	-- Verify 3 floors + exterior rooms exist
+	assertEq(sh.Rooms.living_room.FloorId, "ground", "living_room on ground floor")
+	assertEq(sh.Rooms.bedroom.FloorId, "upper", "bedroom on upper floor")
+	assertEq(sh.Rooms.workshop.FloorId, "basement", "workshop in basement")
+	assertEq(sh.Rooms.garden_area.FloorId, "exterior", "garden_area in exterior")
+	assertEq(sh.Rooms.living_room.Level, 1, "unlocked room starts at Lv 1")
+	assertEq(sh.Rooms.workshop.Level, 0, "locked room starts at Lv 0")
+
+	-- Supply materials + reusable tools
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "wood_planks", 6, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "n1", "nails_box", 4, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "ms1", "metal_scrap", 4, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "tb1", "toolbox", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "hm1", "hammer", 1, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "tool_storage", ItemCatalog)
+
+	-- Unlock Pantry (Lv 0 -> 1, 3E)
+	local pOk, _, p1 = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "pantry", "101", ItemCatalog, Config, m)
+	assertEq(pOk, true, "start pantry unlock project")
+	assertEq(ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (p1 :: any).ProjectId, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg), true, "complete pantry Lv 1")
+	assertEq(sh.Rooms.pantry.Level, 1, "pantry is now Lv 1")
+	assertEq(sh.Rooms.pantry.IsUnlocked, true, "pantry unlocked")
+
+	-- Upgrade Pantry Lv 1 -> Lv 2 (4E, renew Energy at Dawn Day 2)
+	SurvivorRegistry.RenewDailyEnergyAtDawn(reg, 2, Config)
+	local p2Ok, _, p2 = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "pantry", "101", ItemCatalog, Config, m)
+	assertEq(p2Ok, true, "start pantry Lv 2")
+	assertEq(ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (p2 :: any).ProjectId, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg), true, "complete pantry Lv 2")
+	assertEq(sh.Rooms.pantry.Level, 2, "pantry is now Lv 2")
+	assertEq(inv.Containers.pantry_shelves.Capacity, 12, "pantry_shelves expanded 8 -> 12")
+
+	-- Damage Pantry -> Level 2 must be preserved while Condition is Damaged/Unusable
+	ShelterLogic.SetRoomCondition(sh, "pantry", "Unusable")
+	assertEq(sh.Rooms.pantry.Level, 2, "unusable pantry keeps Level 2")
+	ShelterLogic.SetRoomCondition(sh, "pantry", "Intact")
+	assertEq(sh.Rooms.pantry.Level, 2, "repaired pantry still Level 2")
+
+	-- FutureOnly guard: electrical_room Lv 2 is rejected even after unlock
+	ShelterLogic.UnlockRoom(sh, "electrical_room")
+	local futOk = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "electrical_room", "101", ItemCatalog, Config, m)
+	assertEq(futOk, false, "FutureOnly upgrade rejected")
+
+	-- Structural defense: window_barricade protects living_room_window at Night
+	SurvivorRegistry.RenewDailyEnergyAtDawn(reg, 3, Config)
+	local defOk, _, dp = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "Defense", "living_room_window", "101", ItemCatalog, Config, m, "window_barricade")
+	assertEq(defOk, true, "start window_barricade project")
+	assertEq(ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (dp :: any).ProjectId, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg), true, "complete window_barricade")
+	assertEq(sh.Defenses["window_barricade:living_room_window"].Level, 1, "window_barricade Lv 1")
+	MatchStateLogic.SetPhase(m, "Night", Config)
+	assertEq(ShelterLogic.IsRoomExposed(sh, "living_room", m), false, "barricaded living_room is NOT exposed at Night")
+end)
+
+runTest("Multi-day construction projects, Dusk/Dawn Energy separation, concurrent reservation blocking, pause, and cancellation", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
+	local human = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+
+	-- Give exact materials for Workshop unlock (2 wood, 1 metal, 1 nails, toolbox, 5E > 4E single-day cap)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "wood_planks", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "ms1", "metal_scrap", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "nb1", "nails_box", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "tb1", "toolbox", 1, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "tool_storage", ItemCatalog)
+
+	local okStart, _, proj = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "workshop", "101", ItemCatalog, Config, m)
+	assertEq(okStart, true, "started multi-day workshop project (5E)")
+	local pid = (proj :: any).ProjectId
+
+	-- Concurrent project cannot double-reserve the same toolbox/materials
+	local okDup = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "pantry", "101", ItemCatalog, Config, m)
+	assertEq(okDup, false, "concurrent project rejected when materials/tool already reserved")
+
+	-- Day 1: Spend 1E elsewhere so human has 3E left, then contribute 3E (partial progress 3/4) to Workshop (4E)
+	SurvivorRegistry.SpendEnergy(reg, { human.SurvivorId }, 1, "Maintenance", "living_room", "Home")
+	local c1Ok = ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, pid, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg)
+	assertEq(c1Ok, true, "Day 1 partial labor contribution succeeded")
+	assertEq((proj :: any).CompletedLabor, 3, "3/4 labor completed")
+	assertEq((proj :: any).Status, "InProgress", "still InProgress")
+	assertEq(human.RemainingEnergy, 0, "human spent remaining 3E on Day 1")
+	assertEq(sh.Rooms.workshop.IsUnlocked, false, "workshop not unlocked yet")
+
+	-- Dusk ration boundary MUST NOT grant fresh Energy at Night!
+	SurvivalLogic.ConsumeFood(human.Survival, Config.Survival)
+	SurvivalLogic.ConsumeWater(human.Survival, Config.Survival)
+	SurvivorRegistry.ResolveDailyBoundary(reg, Config)
+	assertEq(human.RemainingEnergy, 0, "Dusk does NOT refill Energy at Night")
+
+	-- Dawn Day 2 renews Energy exactly once
+	assertEq(SurvivorRegistry.RenewDailyEnergyAtDawn(reg, 2, Config), true, "Dawn Day 2 renews Energy")
+	assertEq(human.RemainingEnergy, 4, "human has 4E at Dawn Day 2")
+	assertEq(SurvivorRegistry.RenewDailyEnergyAtDawn(reg, 2, Config), false, "second Dawn call on Day 2 is no-op")
+
+	-- Make living_room Unusable -> tool_storage becomes inaccessible -> project pauses safely without deleting items
+	ShelterLogic.SetRoomCondition(sh, "living_room", "Unusable")
+	local pausedOk = ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, pid, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg)
+	assertEq(pausedOk, false, "progress blocked while reserved container room is unavailable")
+	assertEq((proj :: any).Status, "Paused", "project status set to Paused")
+	assertEq(human.RemainingEnergy, 4, "no Energy spent on paused project")
+
+	-- Restore living_room -> finish remaining 1E -> workshop unlocked, materials consumed ONCE, toolbox preserved
+	ShelterLogic.SetRoomCondition(sh, "living_room", "Intact")
+	local c2Ok = ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, pid, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg)
+	assertEq(c2Ok, true, "Day 2 final 1E completes workshop")
+	assertEq((proj :: any).Status, "Completed", "project Completed")
+	assertEq(sh.Rooms.workshop.IsUnlocked, true, "workshop unlocked")
+	assertEq(human.RemainingEnergy, 3, "only 1E spent on Day 2 (4 -> 3)")
+	local ov = InventoryLogic.GetShelterOverview(inv, ItemCatalog)
+	assertEq(ov.TotalByCategory.Materials, 1, "workshop materials (2 wood + 1 metal) consumed once; 1 unused nails_box remains")
+	assertEq(ov.TotalByCategory.Tools, 1, "reusable toolbox preserved")
+
+	-- Cancellation releases reserved materials and does NOT refund spent Energy
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w2", "wood_planks", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "ms2", "metal_scrap", 1, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "tool_storage", ItemCatalog)
+	local cStart, _, cProj = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "garage", "101", ItemCatalog, Config, m)
+	assertEq(cStart, true, "start garage project (4E -> 3E with Workshop)")
+	ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (cProj :: any).ProjectId, { human.SurvivorId }, 2, ItemCatalog, Config, m, SurvivorRegistry, reg)
+	assertEq(human.RemainingEnergy, 1, "human spent 2E (3 -> 1)")
+	assertEq(ShelterLogic.CancelConstructionProject(sh, InventoryLogic, inv, (cProj :: any).ProjectId, "101", SurvivorRegistry, reg), true, "cancel garage project")
+	assertEq(human.RemainingEnergy, 1, "cancelled project does NOT refund spent Energy")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).AvailableByCategory.Materials, 4, "reserved materials released on cancel (1 nails + 2 wood + 1 metal)")
+end)
+
+runTest("Renewable Food (Garden) and Water (Water Collector) production integrate with inventory, Farmer bonus, and rationing", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local prod = ProductionLogic.New(Config)
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
+	local human = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+
+	-- Supply seeds, water, and unlock Garden Lv 1 + Water Collector Lv 1
+	ShelterLogic.UnlockRoom(sh, "garden_area")
+	ShelterLogic.UnlockRoom(sh, "water_collection_area")
+	InventoryLogic.TryPickupWorldItem(inv, "101", "sp1", "seed_packet", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "wb1", "water_bottle", 2, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "general_crate", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "water_container", ItemCatalog)
+
+	-- Plant Garden Plot 1 (consumes 1 seed_packet, 1 water, 1E)
+	local plantOk, _, plot1 = ProductionLogic.PlantGardenPlot(prod, sh, ShelterLogic, InventoryLogic, inv, SurvivorRegistry, reg, { human.SurvivorId }, ItemCatalog, Config, m)
+	assertEq(plantOk, true, "planted Garden Plot 1")
+	assertEq(human.RemainingEnergy, 3, "planting spent 1E")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Water, 1, "planting consumed 1 water")
+
+	-- Advance Day 2 (Dawn): Garden grows 1/2, Water Collector gathers 2 water
+	local day2Summary = ProductionLogic.AdvanceDayAtDawn(prod, 2, sh, ShelterLogic, Config, m)
+	assertEq(day2Summary.WaterAdded, 2, "Water Collector gathered 2 water on Day 2")
+	assertEq((plot1 :: any).Status, "Growing", "Garden Plot 1 still growing after 1 day")
+
+	-- Advance Day 3 (Dawn): Garden reaches Ready (2/2), Water Collector hits internal cap (4/4)
+	ProductionLogic.AdvanceDayAtDawn(prod, 3, sh, ShelterLogic, Config, m)
+	assertEq((plot1 :: any).Status, "Ready", "Garden Plot 1 ready on Day 3")
+	assertEq(prod.WaterCollector.StoredWater, 4, "Water Collector capped at 4")
+
+	-- Harvest Garden Plot 1 into food_cabinet -> produces 2 fresh_vegetables (2 Food portions)
+	local harvOk, _, yieldCount = ProductionLogic.HarvestGardenPlot(prod, (plot1 :: any).PlotId, "food_cabinet", sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
+	assertEq(harvOk, true, "harvested Garden Plot 1")
+	assertEq(yieldCount, 2, "base Lv1 yield = 2 fresh_vegetables")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 2, "2 fresh_vegetables = 2 Food units")
+
+	-- Consume produced fresh_vegetables via existing InventoryLogic + SurvivalLogic
+	local cid, eid = InventoryLogic.FindConsumableInShelter(inv, "Food", ItemCatalog)
+	assertTrue(cid == "food_cabinet" and eid ~= nil, "found fresh_vegetables in food_cabinet")
+	assertEq(InventoryLogic.ConsumeItemPortion(inv, "Container", cid :: string, eid :: string, "Food", ItemCatalog), true, "consumed 1 portion of fresh_vegetables")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 1, "1 Food portion remains (unused portion preserved)")
+
+	-- Collect Water from Water Collector into water_container (4 collected_water)
+	local colOk, _, collected = ProductionLogic.CollectWaterToContainer(prod, "water_container", 4, sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
+	assertEq(colOk, true, "transferred 4 collected_water to water_container")
+	assertEq(collected, 4, "collected 4 units")
+	assertEq(prod.WaterCollector.StoredWater, 0, "collector emptied")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Water, 5, "1 existing + 4 collected_water = 5 Water units")
+
+	-- Test Farmer +1 yield bonus on planting -> harvesting
+	local farmer = SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "FarmerP2", Config, 3)
+	farmer.Profession = "Farmer"
+	local fPlantOk, _, plot2 = ProductionLogic.PlantGardenPlot(prod, sh, ShelterLogic, InventoryLogic, inv, SurvivorRegistry, reg, { farmer.SurvivorId }, ItemCatalog, Config, m)
+	assertEq(fPlantOk, true, "Farmer planted Plot 2")
+	assertEq((plot2 :: any).HasFarmerBonus, true, "Plot 2 tagged with Farmer bonus")
+	ProductionLogic.AdvanceDayAtDawn(prod, 4, sh, ShelterLogic, Config, m)
+	ProductionLogic.AdvanceDayAtDawn(prod, 5, sh, ShelterLogic, Config, m)
+	local fHarvOk, _, fYield = ProductionLogic.HarvestGardenPlot(prod, (plot2 :: any).PlotId, "food_cabinet", sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
+	assertEq(fHarvOk, true, "Farmer harvested Plot 2")
+	assertEq(fYield, 3, "Farmer bonus yields 3 fresh_vegetables")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

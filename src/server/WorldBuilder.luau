@@ -48,6 +48,7 @@ export type BuiltWorld = {
 	Windows: { [string]: WindowRig },
 	BlockedRoomBarrierParts: { BasePart },
 	BlockedRoomLabel: TextLabel,
+	RoomBarriers: { [string]: { Parts: { BasePart }, Label: TextLabel, DisplayName: string } },
 	SoloCompanionModel: Model?, -- Legacy field kept optional for compatibility
 }
 
@@ -194,11 +195,11 @@ local SUPERMARKET_SPAWN_PLAN = {
 	{ ItemId = "water_bottle", Pos = Vector3.new(-11.2, 3.8, -16) },
 	{ ItemId = "water_gallon", Pos = Vector3.new(-11.2, 3.8, -8) },
 	{ ItemId = "water_bottle", Pos = Vector3.new(-11.2, 3.8, 0) },
-	{ ItemId = "canned_soup", Pos = Vector3.new(-6.8, 3.8, -14) },
+	{ ItemId = "seed_packet", Pos = Vector3.new(-6.8, 3.8, -14) },
 	{ ItemId = "coffee_tin", Pos = Vector3.new(-6.8, 3.8, -5) },
 	{ ItemId = "chocolate_bar", Pos = Vector3.new(-6.8, 3.8, 4) },
 	-- Shelf 3 (X = 9, west side X = 6.8, east side X = 11.2)
-	{ ItemId = "water_bottle", Pos = Vector3.new(6.8, 3.8, -16) },
+	{ ItemId = "seed_packet", Pos = Vector3.new(6.8, 3.8, -16) },
 	{ ItemId = "water_gallon", Pos = Vector3.new(6.8, 3.8, -7) },
 	{ ItemId = "candy_pack", Pos = Vector3.new(6.8, 3.8, 2) },
 	{ ItemId = "wood_planks", Pos = Vector3.new(11.2, 3.8, -15) },
@@ -688,19 +689,50 @@ function WorldBuilder.ApplyBlockedRoomVisual(world: BuiltWorld, isUnlocked: bool
 		p.CanCollide = not isUnlocked
 	end
 	if isUnlocked then
-		world.BlockedRoomLabel.Text = "BLOCKED ROOM\n(UNLOCKED)"
+		world.BlockedRoomLabel.Text = "DINING ROOM\n(UNLOCKED)"
 		world.BlockedRoomLabel.TextColor3 = Color3.fromRGB(120, 235, 145)
 	else
-		world.BlockedRoomLabel.Text = "BLOCKED ROOM\n(LOCKED)"
+		world.BlockedRoomLabel.Text = "DINING ROOM\n(LOCKED)"
 		world.BlockedRoomLabel.TextColor3 = Color3.fromRGB(255, 185, 110)
+	end
+end
+
+function WorldBuilder.SyncRoomBarriers(world: BuiltWorld, shelterState: any)
+	for roomId, barrier in pairs(world.RoomBarriers) do
+		local room = shelterState.Rooms[roomId]
+		local unlocked = room ~= nil and room.IsUnlocked and room.Level >= 1
+		for _, p in ipairs(barrier.Parts) do
+			p.Transparency = if unlocked then 1 else 0.15
+			p.CanCollide = not unlocked
+		end
+		if unlocked then
+			barrier.Label.Text = string.format("%s\n(Lv%d UNLOCKED)", barrier.DisplayName, room.Level)
+			barrier.Label.TextColor3 = Color3.fromRGB(120, 235, 145)
+		else
+			barrier.Label.Text = string.format("%s\n(LOCKED — Lv0)", barrier.DisplayName)
+			barrier.Label.TextColor3 = Color3.fromRGB(255, 185, 110)
+		end
 	end
 end
 
 local ROOM_NPC_ANCHORS: { [string]: Vector3 } = {
 	living_room = Vector3.new(-6, 3.6, 5),
 	kitchen = Vector3.new(8, 3.6, 12),
-	bedroom = Vector3.new(-10, 3.6, -10),
 	blocked_room = Vector3.new(12, 3.6, -10),
+	pantry = Vector3.new(30, 3.6, 12),
+	garage = Vector3.new(-32, 3.6, 12),
+	bedroom = Vector3.new(-10, 17.2, -10),
+	secondary_bedroom = Vector3.new(10, 17.2, -10),
+	guest_bedroom = Vector3.new(10, 17.2, 10),
+	office = Vector3.new(-10, 17.2, 10),
+	materials_storage = Vector3.new(-14, -8.8, 10),
+	workshop = Vector3.new(0, -8.8, 10),
+	electrical_room = Vector3.new(14, -8.8, 10),
+	infirmary = Vector3.new(-14, -8.8, -10),
+	water_reservoir = Vector3.new(0, -8.8, -10),
+	reinforced_shelter = Vector3.new(14, -8.8, -10),
+	garden_area = Vector3.new(-14, 3.6, -34),
+	water_collection_area = Vector3.new(14, 3.6, -34),
 }
 
 function WorldBuilder.SyncNPCVisuals(world: BuiltWorld, npcRecords: { any })
@@ -781,7 +813,7 @@ function WorldBuilder.SyncNPCVisuals(world: BuiltWorld, npcRecords: { any })
 	end
 end
 
-local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model?, { BasePart }, TextLabel)
+local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model?, { BasePart }, TextLabel, { [string]: { Parts: { BasePart }, Label: TextLabel, DisplayName: string } })
 	local shFolder = Instance.new("Folder")
 	shFolder.Name = "DayOne_Shelter"
 	shFolder.Parent = root
@@ -989,7 +1021,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 	})
 	addLabel(kitchenCounter, "KITCHEN", 3.2, Color3.fromRGB(215, 225, 235), UDim2.fromOffset(120, 30))
 
-	-- Logical Shelter Storage Containers (functional placeholders; final models produced separately)
+	-- Logical Shelter Storage Containers across Ground, Upper, and Basement floors
 	local containerPlacements = {
 		general_crate = {
 			Pos = Vector3.new(10, 2.6, 8),
@@ -1021,13 +1053,116 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 			Color = Color3.fromRGB(142, 74, 72),
 			LabelColor = Color3.fromRGB(255, 190, 150),
 		},
+		pantry_shelves = {
+			Pos = Vector3.new(32, 2.8, 12),
+			Size = Vector3.new(3.4, 3.8, 2.4),
+			Color = Color3.fromRGB(160, 134, 98),
+			LabelColor = Color3.fromRGB(255, 215, 130),
+		},
+		garage_rack = {
+			Pos = Vector3.new(-32, 2.8, 12),
+			Size = Vector3.new(3.6, 3.4, 2.4),
+			Color = Color3.fromRGB(132, 86, 78),
+			LabelColor = Color3.fromRGB(255, 190, 150),
+		},
 		weapon_storage = {
-			Pos = Vector3.new(-3.2, 3.1, -17.2),
+			Pos = Vector3.new(-3.2, 16.5, -17.2),
 			Size = Vector3.new(3.4, 4.0, 2.2),
 			Color = Color3.fromRGB(82, 88, 96),
 			LabelColor = Color3.fromRGB(240, 165, 165),
 		},
+		basement_materials_rack = {
+			Pos = Vector3.new(-14, -9.8, 10),
+			Size = Vector3.new(4.0, 3.4, 2.6),
+			Color = Color3.fromRGB(130, 114, 92),
+			LabelColor = Color3.fromRGB(235, 205, 155),
+		},
+		basement_water_tank = {
+			Pos = Vector3.new(0, -9.6, -10),
+			Size = Vector3.new(3.8, 4.0, 3.8),
+			Color = Color3.fromRGB(68, 116, 162),
+			LabelColor = Color3.fromRGB(145, 210, 255),
+		},
 	}
+
+	-- Minimal 3-Floor Graybox Extensions (Upper Floor Y=14, Basement Y=-12, Exterior Yard, Stairs & Locked Barriers)
+	local roomBarriers: { [string]: { Parts: { BasePart }, Label: TextLabel, DisplayName: string } } = {}
+	local function addRoomZone(roomId: string, displayName: string, floorPos: Vector3, floorSize: Vector3, barrierPos: Vector3?, floorColor: Color3)
+		local fl = makePart({
+			Name = "Floor_" .. roomId,
+			Size = floorSize,
+			CFrame = CFrame.new(origin + floorPos),
+			Color = floorColor,
+			Parent = shFolder,
+		})
+		addLabel(fl, displayName, 4.5, Color3.fromRGB(215, 228, 240), UDim2.fromOffset(170, 34))
+		if barrierPos then
+			local bPart = makePart({
+				Name = "Barrier_" .. roomId,
+				Size = Vector3.new(6, 7.5, 0.8),
+				CFrame = CFrame.new(origin + barrierPos),
+				Color = Color3.fromRGB(96, 74, 58),
+				Transparency = 0.15,
+				Parent = shFolder,
+			})
+			local bLbl = addLabel(bPart, displayName .. "\n(LOCKED — Lv0)", 1.5, Color3.fromRGB(255, 185, 110), UDim2.fromOffset(175, 42))
+			roomBarriers[roomId] = { Parts = { bPart }, Label = bLbl, DisplayName = displayName }
+		end
+	end
+
+	-- Ground floor unlockable side rooms (Pantry East, Garage West)
+	addRoomZone("pantry", "Pantry", Vector3.new(31, 0.8, 12), Vector3.new(12, 0.6, 14), Vector3.new(25, 4.6, 12), Color3.fromRGB(134, 118, 96))
+	addRoomZone("garage", "Garage", Vector3.new(-31, 0.8, 12), Vector3.new(12, 0.6, 14), Vector3.new(-25, 4.6, 12), Color3.fromRGB(108, 110, 114))
+
+	-- Functional Stairs Up (Ground -> Upper Floor Y=14.0) & Down (Ground -> Basement Y=-12.0)
+	local stairsUp = makePart({
+		Name = "StairsToUpperFloor",
+		Size = Vector3.new(5, 0.8, 18),
+		CFrame = CFrame.new(origin + Vector3.new(-18, 7.4, -2)) * CFrame.Angles(math.rad(-36), 0, 0),
+		Color = Color3.fromRGB(122, 102, 82),
+		Parent = shFolder,
+	})
+	addLabel(stairsUp, "STAIRS -> UPPER FLOOR", 3.0, Color3.fromRGB(220, 235, 250), UDim2.fromOffset(175, 32))
+
+	local stairsDown = makePart({
+		Name = "StairsToBasement",
+		Size = Vector3.new(5, 0.8, 18),
+		CFrame = CFrame.new(origin + Vector3.new(18, -5.6, -2)) * CFrame.Angles(math.rad(36), 0, 0),
+		Color = Color3.fromRGB(98, 98, 102),
+		Parent = shFolder,
+	})
+	addLabel(stairsDown, "STAIRS -> BASEMENT", 3.0, Color3.fromRGB(220, 235, 250), UDim2.fromOffset(175, 32))
+
+	-- Upper Floor Slab (Y = 14.0): Main Bedroom (unlocked), Secondary Bedroom, Guest Bedroom, Office
+	makePart({
+		Name = "UpperFloorSlab",
+		Size = Vector3.new(48, 0.8, 40),
+		CFrame = CFrame.new(origin + Vector3.new(0, 14.0, 0)),
+		Color = Color3.fromRGB(126, 110, 90),
+		Parent = shFolder,
+	})
+	addRoomZone("secondary_bedroom", "Secondary Bedroom", Vector3.new(12, 14.5, -10), Vector3.new(20, 0.2, 16), Vector3.new(12, 18.2, -2), Color3.fromRGB(118, 122, 134))
+	addRoomZone("guest_bedroom", "Guest Bedroom", Vector3.new(12, 14.5, 10), Vector3.new(20, 0.2, 16), Vector3.new(2, 18.2, 10), Color3.fromRGB(118, 128, 130))
+	addRoomZone("office", "Office", Vector3.new(-12, 14.5, 10), Vector3.new(18, 0.2, 16), Vector3.new(-12, 18.2, 2), Color3.fromRGB(128, 120, 108))
+
+	-- Basement Slab (Y = -12.0): Materials Storage, Workshop, Electrical, Infirmary, Water Reservoir, Reinforced Shelter
+	makePart({
+		Name = "BasementFloorSlab",
+		Size = Vector3.new(52, 0.8, 40),
+		CFrame = CFrame.new(origin + Vector3.new(0, -12.0, 0)),
+		Color = Color3.fromRGB(88, 90, 94),
+		Parent = shFolder,
+	})
+	addRoomZone("materials_storage", "Materials Storage", Vector3.new(-14, -11.5, 10), Vector3.new(14, 0.2, 16), Vector3.new(-14, -7.8, 2), Color3.fromRGB(102, 96, 86))
+	addRoomZone("workshop", "Workshop", Vector3.new(0, -11.5, 10), Vector3.new(12, 0.2, 16), Vector3.new(0, -7.8, 2), Color3.fromRGB(106, 92, 84))
+	addRoomZone("electrical_room", "Electrical Room (Future)", Vector3.new(14, -11.5, 10), Vector3.new(14, 0.2, 16), Vector3.new(14, -7.8, 2), Color3.fromRGB(96, 98, 106))
+	addRoomZone("infirmary", "Infirmary (Future)", Vector3.new(-14, -11.5, -10), Vector3.new(14, 0.2, 16), Vector3.new(-14, -7.8, -2), Color3.fromRGB(108, 118, 120))
+	addRoomZone("water_reservoir", "Water Reservoir", Vector3.new(0, -11.5, -10), Vector3.new(12, 0.2, 16), Vector3.new(0, -7.8, -2), Color3.fromRGB(78, 102, 124))
+	addRoomZone("reinforced_shelter", "Reinforced Shelter", Vector3.new(14, -11.5, -10), Vector3.new(14, 0.2, 16), Vector3.new(14, -7.8, -2), Color3.fromRGB(84, 86, 92))
+
+	-- Exterior Yard Production Zones (North Yard)
+	addRoomZone("garden_area", "Garden Area", Vector3.new(-14, 0.8, -34), Vector3.new(14, 0.5, 12), Vector3.new(-14, 4.0, -28), Color3.fromRGB(82, 104, 68))
+	addRoomZone("water_collection_area", "Water Collector", Vector3.new(14, 0.8, -34), Vector3.new(14, 0.5, 12), Vector3.new(14, 4.0, -28), Color3.fromRGB(68, 96, 118))
 
 	local containers: { [string]: ContainerRig } = {}
 	local defaultStoragePrompt: ProximityPrompt? = nil
@@ -1127,7 +1262,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		CFrame.new(origin + Vector3.new(-8, 3.5, 6), origin + Vector3.new(-20, 3.5, 10)),
 	}
 
-	return containers, storagePrompt, windows, spawns, companionModel, blockedRoomBarrierParts, blockedRoomLabel
+	return containers, storagePrompt, windows, spawns, companionModel, blockedRoomBarrierParts, blockedRoomLabel, roomBarriers
 end
 
 function WorldBuilder.BuildAll(): BuiltWorld
@@ -1160,7 +1295,7 @@ function WorldBuilder.BuildAll(): BuiltWorld
 	)
 
 	local pickupsFolder, smSpawns = buildSupermarket(root, smOrigin)
-	local containers, storagePrompt, windows, shSpawns, soloCompanion, blockedParts, blockedLabel = buildShelter(root, shOrigin)
+	local containers, storagePrompt, windows, shSpawns, soloCompanion, blockedParts, blockedLabel, roomBarriers = buildShelter(root, shOrigin)
 
 	return {
 		RootFolder = root,
@@ -1175,6 +1310,7 @@ function WorldBuilder.BuildAll(): BuiltWorld
 		Windows = windows,
 		BlockedRoomBarrierParts = blockedParts,
 		BlockedRoomLabel = blockedLabel,
+		RoomBarriers = roomBarriers,
 		SoloCompanionModel = soloCompanion,
 	}
 end

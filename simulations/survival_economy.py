@@ -251,6 +251,65 @@ def main() -> None:
         "Deprived survivors drop to 2-3E/day while still consuming 1F+1W/day, worsening efficiency by 25-50%."
     )
 
+    # 6. Version 0.5.0: Construction Projects, Room Upgrades & Renewable Production
+    print("\n=== 6. CONSTRUCTION, ROOM UPGRADES & RENEWABLE PRODUCTION (0.5.0) ===")
+    sm_wood = supply_counts.get("wood_planks", 0)
+    sm_metal = supply_counts.get("metal_scrap", 0)
+    sm_nails = supply_counts.get("nails_box", 0)
+    print(
+        f"Day 0 Supermarket Construction Materials: wood_planks={sm_wood}, metal_scrap={sm_metal}, nails_box={sm_nails}"
+    )
+
+    projects_050 = [
+        ("Garden Lv1 (Exterior Food)", {"wood_planks": 1, "nails_box": 1}, 3, "2F every 2 days (needs 1 seed + 1W + 1E)"),
+        ("Water Collector Lv1 (Exterior Water)", {"wood_planks": 1, "metal_scrap": 1}, 3, "2W/collection day (cap 4)"),
+        ("Room Unlock Lv0->1 (e.g. Pantry/Workshop/Bedroom)", {"wood_planks": 2, "metal_scrap": 1}, 4, "Unlocks room + occupancy/storage/bonus"),
+        ("Room Upgrade Lv1->2", {"wood_planks": 2, "nails_box": 1}, 4, "+Storage/Efficiency/Defense"),
+        ("Room Upgrade Lv2->3", {"wood_planks": 2, "metal_scrap": 2, "nails_box": 2}, 6, "Advanced room benefit (needs 0.6.0 expeditions)"),
+        ("Window Barricade / Door Reinforcement", {"wood_planks": 1, "nails_box": 1}, 2, "+1 structural defense level"),
+    ]
+    for pname, pmats, plabor, pbenefit in projects_050:
+        day1_ok = all(supply_counts.get(k, 0) >= v for k, v in pmats.items())
+        print(f"- {pname}: mats={pmats}, labor={plabor}E | Day 1 achievable alone? {day1_ok} | Benefit: {pbenefit}")
+
+    # Evaluate 7-day sustainability with Garden Lv1 + Water Collector Lv1 (no expeditions vs hypothetical 0.6.0)
+    # Garden: built Day 1, planted Day 1 (costs 1W), harvests Day 3 (+2F), Day 5 (+2F), Day 7 (+2F) = +6F (-3W)
+    # Water Collector: built Day 1, collects Days 2..7 (assumed 4 collection days @ 2W = +8W)
+    garden_7d_food = 6
+    garden_7d_water_cost = 3
+    collector_7d_water = 8  # Provisional: 4 rain/collection days out of 6 active days
+    print(
+        f"\nProduction 7-Day Net Output (Lv1 Garden + Lv1 Collector, 4 collection days): "
+        f"+{garden_7d_food}F, +{collector_7d_water - garden_7d_water_cost}W net "
+        f"(+{collector_7d_water}W gross - {garden_7d_water_cost}W garden irrigation)"
+    )
+
+    for grp_label, surv_count, day0_f, day0_w in [
+        ("Solo (1H + 1NPC = 2)", 2, 7, 7),
+        ("2 Humans (= 2)", 2, 8, 8),
+        ("4 Humans (= 4)", 4, 8, 8),
+    ]:
+        demand_7d = surv_count * 7
+        net_f = day0_f + garden_7d_food - demand_7d
+        net_w = day0_w + (collector_7d_water - garden_7d_water_cost) - demand_7d
+        print(
+            f"- {grp_label} w/ Garden+Collector Lv1 (0 expeditions): "
+            f"7d Net Food={net_f:+d}, Net Water={net_w:+d} "
+            f"({'Near self-sustaining' if net_f >= -2 and net_w >= -2 else 'Requires 0.6.0 expeditions'})"
+        )
+
+    print(
+        "\n0.5.0 Strategy Tradeoffs:\n"
+        "  1. Food Priority (Garden Lv1): Costs 1 wood + 1 nails + 3E; yields +6F over 7d (+9F with Farmer), "
+        "but drains 3W irrigation — pairs tightly with Water Collector.\n"
+        "  2. Water Priority (Water Collector Lv1): Costs 1 wood + 1 metal + 3E; yields +8W over 4 collection days, "
+        "stabilizing 2 survivors and funding Garden irrigation.\n"
+        "  3. Accommodation Early (Unlock Room): Consumes 2 wood + 1 metal (nearly entire Day 0 material pool), "
+        "delaying both Garden & Water Collector until 0.6.0 expeditions.\n"
+        "  4. Heavy Shelter Upgrades (Lv2/Lv3): Exceeds Day 0 Supermarket supply; intentionally requires 0.6.0 expeditions/trading.\n"
+        "  5. Preserving Materials for Expeditions: Keeps Day 0 Food/Water haul maximized for Days 1-3 while deferring infrastructure."
+    )
+
 
 if __name__ == "__main__":
     main()
