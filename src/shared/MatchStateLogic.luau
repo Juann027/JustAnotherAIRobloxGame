@@ -1,0 +1,306 @@
+--!strict
+--[[
+	MatchStateLogic.luau
+	Pure Luau phase controller, window safety state, nighttime supernatural threat,
+	and victory/defeat match outcome logic for Version 0.1.0.
+]]
+
+local MatchStateLogic = {}
+
+export type WindowInfo = {
+	Id: string,
+	RoomName: string,
+	State: "Open" | "Closed" | "Covered",
+}
+
+export type ThreatState = {
+	Status: "Inactive" | "Warning" | "KnockingBlocked" | "Repelled" | "Breached",
+	TargetWindowId: string?,
+	TargetRoomName: string?,
+	TimeRemaining: number,
+	HasTriggeredTonight: boolean,
+}
+
+export type MatchState = {
+	Phase: string,
+	DayNumber: number,
+	PhaseTimeRemaining: number,
+	PhaseTotalDuration: number,
+	DevFastMode: boolean,
+	DayBoundaryResolved: boolean,
+	Windows: { [string]: WindowInfo },
+	Threat: ThreatState,
+	Outcome: "None" | "Victory" | "Defeat",
+	OutcomeReason: string,
+	MatchId: number,
+}
+
+local function createInitialWindows(): { [string]: WindowInfo }
+	return {
+		living_room_window = {
+			Id = "living_room_window",
+			RoomName = "Living Room",
+			State = "Open", -- Starts exposed so player immediately sees an unsafe window
+		},
+		bedroom_window = {
+			Id = "bedroom_window",
+			RoomName = "Bedroom",
+			State = "Closed", -- Starts closed but uncovered (still unsafe at night until covered)
+		},
+	}
+end
+
+function MatchStateLogic.GetPhaseDuration(phase: string, devFastMode: boolean, config: any): number
+	local tableToUse = if devFastMode then config.DevPhaseDurations else config.PhaseDurations
+	return tableToUse[phase] or 30
+end
+
+function MatchStateLogic.New(config: any, devFastMode: boolean?): MatchState
+	local fastMode = if devFastMode ~= nil then devFastMode else config.DefaultDevFastMode
+	local duration = MatchStateLogic.GetPhaseDuration(config.Phases.DayZero, fastMode, config)
+	return {
+		Phase = config.Phases.DayZero,
+		DayNumber = 0,
+		PhaseTimeRemaining = duration,
+		PhaseTotalDuration = duration,
+		DevFastMode = fastMode,
+		DayBoundaryResolved = false,
+		Windows = createInitialWindows(),
+		Threat = {
+			Status = "Inactive",
+			TargetWindowId = nil,
+			TargetRoomName = nil,
+			TimeRemaining = 0,
+			HasTriggeredTonight = false,
+		},
+		Outcome = "None",
+		OutcomeReason = "",
+		MatchId = 1,
+	}
+end
+
+function MatchStateLogic.Reset(state: MatchState, config: any)
+	local duration = MatchStateLogic.GetPhaseDuration(config.Phases.DayZero, state.DevFastMode, config)
+	state.Phase = config.Phases.DayZero
+	state.DayNumber = 0
+	state.PhaseTimeRemaining = duration
+	state.PhaseTotalDuration = duration
+	state.DayBoundaryResolved = false
+	state.Windows = createInitialWindows()
+	state.Threat = {
+		Status = "Inactive",
+		TargetWindowId = nil,
+		TargetRoomName = nil,
+		TimeRemaining = 0,
+		HasTriggeredTonight = false,
+	}
+	state.Outcome = "None"
+	state.OutcomeReason = ""
+	state.MatchId += 1
+end
+
+function MatchStateLogic.IsWindowSafeAtNight(windowInfo: WindowInfo): boolean
+	return windowInfo.State == "Covered"
+end
+
+function MatchStateLogic.GetMostExposedWindow(state: MatchState): WindowInfo?
+	-- Prioritize Open windows over Closed (uncovered) windows
+	local closedCandidate: WindowInfo? = nil
+	local sortedIds = {}
+	for id in pairs(state.Windows) do
+		table.insert(sortedIds, id)
+	end
+	table.sort(sortedIds)
+
+	for _, id in ipairs(sortedIds) do
+		local win = state.Windows[id]
+		if win.State == "Open" then
+			return win
+		elseif win.State == "Closed" and not closedCandidate then
+			closedCandidate = win
+		end
+	end
+	return closedCandidate
+end
+
+function MatchStateLogic.GetExposedRooms(state: MatchState): { string }
+	local exposed = {}
+	local sortedIds = {}
+	for id in pairs(state.Windows) do
+		table.insert(sortedIds, id)
+	end
+	table.sort(sortedIds)
+
+	for _, id in ipairs(sortedIds) do
+		local win = state.Windows[id]
+		if not MatchStateLogic.IsWindowSafeAtNight(win) then
+			table.insert(exposed, win.RoomName)
+		end
+	end
+	return exposed
+end
+
+function MatchStateLogic.InteractWindow(state: MatchState, windowId: string): (boolean, string, string?)
+	local win = state.Windows[windowId]
+	if not win then
+		return false, "Unknown window", nil
+	end
+	if state.Phase == "DayZero" or state.Phase == "MatchEnd" then
+		return false, "Cannot interact with windows right now", nil
+	end
+
+	if win.State == "Open" then
+		win.State = "Closed"
+		return true, win.RoomName .. " window closed (still needs covering!)", win.State
+	elseif win.State == "Closed" then
+		win.State = "Covered"
+		-- Check if this repels an active nighttime threat targeting this window
+		if state.Threat.Status == "Warning" and state.Threat.TargetWindowId == windowId then
+			state.Threat.Status = "Repelled"
+			state.Threat.TimeRemaining = 0
+			return true, win.RoomName .. " window covered! The knocking stops...", win.State
+		end
+		return true, win.RoomName .. " window covered and protected", win.State
+	else
+		-- Allow uncovering during Day/Sunset so players can inspect or test exposure,
+		-- but prevent accidental uncovering during Night while safe
+		if state.Phase == "Day" or state.Phase == "Sunset" then
+			win.State = "Open"
+			return true, win.RoomName .. " window opened (room is now exposed)", win.State
+		end
+		return false, win.RoomName .. " window is already covered and safe", win.State
+	end
+end
+
+function MatchStateLogic.SetPhase(state: MatchState, nextPhase: string, config: any)
+	state.Phase = nextPhase
+	if nextPhase == config.Phases.Day then
+		state.DayNumber = 1
+		state.DayBoundaryResolved = false
+	elseif nextPhase == config.Phases.MatchEnd then
+		state.PhaseTimeRemaining = 0
+		state.PhaseTotalDuration = 0
+		return
+	end
+	local duration = MatchStateLogic.GetPhaseDuration(nextPhase, state.DevFastMode, config)
+	state.PhaseTimeRemaining = duration
+	state.PhaseTotalDuration = duration
+end
+
+function MatchStateLogic.EndMatch(state: MatchState, outcome: "Victory" | "Defeat", reason: string, config: any)
+	state.Outcome = outcome
+	state.OutcomeReason = reason
+	state.Phase = config.Phases.MatchEnd
+	state.PhaseTimeRemaining = 0
+	state.PhaseTotalDuration = 0
+end
+
+export type StepEvents = {
+	PhaseChangedTo: string?,
+	ResolveDailyBoundary: boolean,
+	ThreatEvent: string?, -- "WarningStarted" | "KnockingBlocked" | "Repelled" | "Breached"
+	MatchEnded: ("Victory" | "Defeat")?,
+}
+
+function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepEvents
+	local events: StepEvents = {
+		PhaseChangedTo = nil,
+		ResolveDailyBoundary = false,
+		ThreatEvent = nil,
+		MatchEnded = nil,
+	}
+
+	if state.Phase == config.Phases.MatchEnd then
+		return events
+	end
+
+	state.PhaseTimeRemaining = math.max(0, state.PhaseTimeRemaining - dt)
+
+	-- Nighttime horror threat update
+	if state.Phase == config.Phases.Night then
+		local elapsedNight = state.PhaseTotalDuration - state.PhaseTimeRemaining
+		local triggerDelay = if state.DevFastMode
+			then config.NightThreat.DevTriggerDelay
+			else config.NightThreat.StandardTriggerDelay
+
+		if not state.Threat.HasTriggeredTonight and elapsedNight >= triggerDelay then
+			state.Threat.HasTriggeredTonight = true
+			local exposedWin = MatchStateLogic.GetMostExposedWindow(state)
+			if exposedWin then
+				state.Threat.Status = "Warning"
+				state.Threat.TargetWindowId = exposedWin.Id
+				state.Threat.TargetRoomName = exposedWin.RoomName
+				state.Threat.TimeRemaining = config.NightThreat.GraceDuration
+				events.ThreatEvent = "WarningStarted"
+			else
+				-- All windows covered: play tense blocked knocking on living room window
+				local win = state.Windows.living_room_window
+				state.Threat.Status = "KnockingBlocked"
+				state.Threat.TargetWindowId = win.Id
+				state.Threat.TargetRoomName = win.RoomName
+				state.Threat.TimeRemaining = config.NightThreat.BlockedKnockDuration
+				events.ThreatEvent = "KnockingBlocked"
+			end
+		elseif state.Threat.Status == "Warning" then
+			state.Threat.TimeRemaining = math.max(0, state.Threat.TimeRemaining - dt)
+			if state.Threat.TimeRemaining <= 0 then
+				-- Check once more if target window is still unsafe
+				local targetId = state.Threat.TargetWindowId
+				local targetWin = if targetId then state.Windows[targetId] else nil
+				if targetWin and not MatchStateLogic.IsWindowSafeAtNight(targetWin) then
+					state.Threat.Status = "Breached"
+					events.ThreatEvent = "Breached"
+					MatchStateLogic.EndMatch(
+						state,
+						"Defeat",
+						"A supernatural threat breached the exposed " .. targetWin.RoomName .. " window!",
+						config
+					)
+					events.MatchEnded = "Defeat"
+					return events
+				else
+					state.Threat.Status = "Repelled"
+					events.ThreatEvent = "Repelled"
+				end
+			end
+		elseif state.Threat.Status == "KnockingBlocked" then
+			state.Threat.TimeRemaining = math.max(0, state.Threat.TimeRemaining - dt)
+			if state.Threat.TimeRemaining <= 0 then
+				state.Threat.Status = "Repelled"
+				events.ThreatEvent = "Repelled"
+			end
+		end
+	end
+
+	-- Phase transition when timer reaches zero
+	if state.PhaseTimeRemaining <= 0 then
+		if state.Phase == config.Phases.DayZero then
+			MatchStateLogic.SetPhase(state, config.Phases.Day, config)
+			events.PhaseChangedTo = config.Phases.Day
+		elseif state.Phase == config.Phases.Day then
+			MatchStateLogic.SetPhase(state, config.Phases.Sunset, config)
+			events.PhaseChangedTo = config.Phases.Sunset
+		elseif state.Phase == config.Phases.Sunset then
+			-- Resolve daily food & water boundary once at dusk (Sunset -> Night)
+			if not state.DayBoundaryResolved then
+				state.DayBoundaryResolved = true
+				events.ResolveDailyBoundary = true
+			end
+			MatchStateLogic.SetPhase(state, config.Phases.Night, config)
+			events.PhaseChangedTo = config.Phases.Night
+		elseif state.Phase == config.Phases.Night then
+			-- Survived the night!
+			MatchStateLogic.EndMatch(
+				state,
+				"Victory",
+				"Dawn breaks! You survived Day 1 and kept the shelter safe through the night.",
+				config
+			)
+			events.MatchEnded = "Victory"
+		end
+	end
+
+	return events
+end
+
+return MatchStateLogic
