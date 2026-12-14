@@ -25,6 +25,8 @@ local RequestInventoryActionRemote = Remotes:WaitForChild("RequestInventoryActio
 local RequestShelterActionRemote = Remotes:WaitForChild("RequestShelterAction") :: RemoteEvent
 local RequestSurvivorActionRemote = Remotes:WaitForChild("RequestSurvivorAction") :: RemoteEvent
 local RequestProductionActionRemote = Remotes:WaitForChild("RequestProductionAction") :: RemoteEvent
+local RequestExpeditionActionRemote = Remotes:WaitForChild("RequestExpeditionAction") :: RemoteEvent
+local RequestTradeActionRemote = Remotes:WaitForChild("RequestTradeAction") :: RemoteEvent
 local ContainerOpenedRemote = Remotes:WaitForChild("ContainerOpened") :: RemoteEvent
 
 -- Clean any existing HUD on respawn/reload
@@ -105,7 +107,7 @@ local phaseLabel = makeLabel(topPanel, "DAY 0 — SUPERMARKET", UDim2.new(1, -16
 local timerLabel = makeLabel(topPanel, "01:00", UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 32), 20, true, Color3.fromRGB(245, 245, 245), Enum.TextXAlignment.Center)
 
 -- 2. TOP LEFT: Survival Status & Quick Ration Buttons
-local survivalPanel = makePanel("SurvivalPanel", UDim2.fromOffset(250, 290), UDim2.fromOffset(12, 12))
+local survivalPanel = makePanel("SurvivalPanel", UDim2.fromOffset(250, 322), UDim2.fromOffset(12, 12))
 makeLabel(survivalPanel, "SURVIVOR STATUS", UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 6), 13, true, Color3.fromRGB(175, 190, 210))
 local hpLabel = makeLabel(survivalPanel, "Health: 100 / 100", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 30), 14, true, Color3.fromRGB(120, 230, 145))
 local staminaLabel = makeLabel(survivalPanel, "Stamina: 100 / 100", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 52), 14, true, Color3.fromRGB(120, 195, 245))
@@ -118,6 +120,7 @@ local drinkButton = makeButton(survivalPanel, "Drink Water (1)", UDim2.fromOffse
 local toggleStorageBtn = makeButton(survivalPanel, "Inventory & Storage [I]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 174), Color3.fromRGB(64, 92, 124))
 local toggleShelterBtn = makeButton(survivalPanel, "Shelter & Upgrades [H]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 206), Color3.fromRGB(78, 102, 74))
 local toggleSurvivorsBtn = makeButton(survivalPanel, "Survivors & Labor [R]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 238), Color3.fromRGB(108, 86, 62))
+local toggleExpeditionBtn = makeButton(survivalPanel, "Expeditions & Barter [T]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 270), Color3.fromRGB(84, 72, 118))
 
 -- 3. TOP RIGHT: Backpack Summary & Derived Aggregate Shelter Stock
 local inventoryPanel = makePanel("InventoryPanel", UDim2.fromOffset(276, 260), UDim2.new(1, -12, 0, 12), Vector2.new(1, 0))
@@ -1093,6 +1096,160 @@ restartMatchBtn.MouseButton1Click:Connect(function()
 	RequestRestartRemote:FireServer()
 end)
 
+-- 4D. EXPEDITIONS, AUTO-RATION & BASIC BARTER PANEL (Version 0.6.0 — toggled via [T])
+local expeditionPanel = makePanel("ExpeditionTradePanel", UDim2.fromOffset(720, 390), UDim2.new(0.5, 0, 0.5, 10), Vector2.new(0.5, 0.5))
+expeditionPanel.BackgroundTransparency = 0.08
+expeditionPanel.Visible = false
+
+makeLabel(expeditionPanel, "EXPEDITIONS, SANDBOX SETTINGS & BARTER (0.6.0)", UDim2.new(1, -80, 0, 24), UDim2.fromOffset(10, 8), 13, true, Color3.fromRGB(195, 180, 255))
+local closeExpBtn = makeButton(expeditionPanel, "Close", UDim2.fromOffset(60, 24), UDim2.new(1, -70, 0, 8), Color3.fromRGB(120, 52, 52))
+local expMetaLabel = makeLabel(expeditionPanel, "Mode: 3-Day Sandbox | Auto-Ration: OFF | Home Attendants: 0", UDim2.new(1, -20, 0, 22), UDim2.fromOffset(10, 34), 11, true, Color3.fromRGB(220, 232, 245))
+
+local autoRationBtn = makeButton(expeditionPanel, "Auto-Ration: OFF", UDim2.fromOffset(150, 26), UDim2.fromOffset(10, 60), Color3.fromRGB(76, 84, 102))
+local mode3Btn = makeButton(expeditionPanel, "3-Day Mode", UDim2.fromOffset(96, 26), UDim2.fromOffset(168, 60), Color3.fromRGB(64, 108, 92))
+local mode7Btn = makeButton(expeditionPanel, "7-Day Mode", UDim2.fromOffset(96, 26), UDim2.fromOffset(270, 60), Color3.fromRGB(68, 76, 94))
+local departReturnBtn = makeButton(expeditionPanel, "Depart: Abandoned Suburb", UDim2.fromOffset(220, 26), UDim2.fromOffset(380, 60), Color3.fromRGB(82, 118, 168))
+
+-- Left: NPC Expeditions
+makeLabel(expeditionPanel, "NPC SCAVENGING RUNS (2E, Finite Pool)", UDim2.fromOffset(330, 18), UDim2.fromOffset(10, 94), 11, true, Color3.fromRGB(255, 220, 135))
+local npcExpScroll = Instance.new("ScrollingFrame")
+npcExpScroll.Size = UDim2.fromOffset(330, 262)
+npcExpScroll.Position = UDim2.fromOffset(10, 116)
+npcExpScroll.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+npcExpScroll.BorderSizePixel = 0
+npcExpScroll.ScrollBarThickness = 6
+npcExpScroll.CanvasSize = UDim2.fromOffset(0, 0)
+npcExpScroll.Parent = expeditionPanel
+addCorner(npcExpScroll, 6)
+local npcExpLayout = Instance.new("UIListLayout")
+npcExpLayout.Padding = UDim.new(0, 4)
+npcExpLayout.Parent = npcExpScroll
+
+-- Right: Basic Barter Trader
+makeLabel(expeditionPanel, "BARTER TRADER (Luxury -> Supplies)", UDim2.fromOffset(350, 18), UDim2.fromOffset(355, 94), 11, true, Color3.fromRGB(165, 235, 180))
+local tradeScroll = Instance.new("ScrollingFrame")
+tradeScroll.Size = UDim2.fromOffset(350, 262)
+tradeScroll.Position = UDim2.fromOffset(355, 116)
+tradeScroll.BackgroundColor3 = Color3.fromRGB(24, 27, 34)
+tradeScroll.BorderSizePixel = 0
+tradeScroll.ScrollBarThickness = 6
+tradeScroll.CanvasSize = UDim2.fromOffset(0, 0)
+tradeScroll.Parent = expeditionPanel
+addCorner(tradeScroll, 6)
+local tradeLayout = Instance.new("UIListLayout")
+tradeLayout.Padding = UDim.new(0, 4)
+tradeLayout.Parent = tradeScroll
+
+local function renderExpeditionDrawer()
+	if not latestState then return end
+	local exp = latestState.Expedition or {}
+	local tr = latestState.Trading or {}
+	local teamE = latestState.TeamEnergy or {}
+	local homeE = teamE.Home or { TotalRemainingEnergy = 0, TotalMaxEnergy = 0 }
+	local expE = teamE.Expedition or { TotalRemainingEnergy = 0, TotalMaxEnergy = 0 }
+
+	local threatTag = if latestState.SupernaturalThreatsEnabled then "HORROR" else "SANDBOX"
+	expMetaLabel.Text = string.format(
+		"Mode: %d-Day %s | Home E: %d | Exp E: %d | Home Attendants: %d | NPC Pool: %d items",
+		latestState.TargetDays or 3,
+		threatTag,
+		homeE.TotalRemainingEnergy or 0,
+		expE.TotalRemainingEnergy or 0,
+		exp.HomeAttendantCount or 0,
+		exp.RemainingNpcLoot or 0
+	)
+	autoRationBtn.Text = if latestState.AutoRationEnabled then "Auto-Ration: ON" else "Auto-Ration: OFF"
+	autoRationBtn.BackgroundColor3 = if latestState.AutoRationEnabled then Color3.fromRGB(48, 128, 76) else Color3.fromRGB(76, 84, 102)
+	mode3Btn.BackgroundColor3 = if (latestState.TargetDays or 3) == 3 then Color3.fromRGB(64, 126, 92) else Color3.fromRGB(68, 76, 94)
+	mode7Btn.BackgroundColor3 = if (latestState.TargetDays or 3) == 7 then Color3.fromRGB(64, 126, 92) else Color3.fromRGB(68, 76, 94)
+
+	if exp.IsLocalOnExpedition then
+		departReturnBtn.Text = "Return to Shelter"
+		departReturnBtn.BackgroundColor3 = Color3.fromRGB(52, 132, 86)
+	else
+		departReturnBtn.Text = "Depart: Abandoned Suburb"
+		departReturnBtn.BackgroundColor3 = Color3.fromRGB(82, 118, 168)
+	end
+
+	for _, c in ipairs(npcExpScroll:GetChildren()) do
+		if not c:IsA("UIListLayout") then c:Destroy() end
+	end
+	local npcY = 0
+	for _, run in ipairs(exp.ActiveNpcRuns or {}) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -6, 0, 34)
+		row.BackgroundColor3 = Color3.fromRGB(42, 48, 66)
+		row.BorderSizePixel = 0
+		row.Parent = npcExpScroll
+		addCorner(row, 5)
+		makeLabel(row, string.format("%s [%s] — Returning in %ds", run.DisplayName, run.Profession, run.TimeRemaining or 0), UDim2.new(1, -12, 1, 0), UDim2.fromOffset(6, 0), 11, true, Color3.fromRGB(255, 225, 130))
+		npcY += 38
+	end
+	for _, s in ipairs(latestState.Survivors or {}) do
+		if s.SurvivorType == "NPC" and s.IsAlive and s.Team == "Home" then
+			local row = Instance.new("Frame")
+			row.Size = UDim2.new(1, -6, 0, 40)
+			row.BackgroundColor3 = Color3.fromRGB(34, 38, 48)
+			row.BorderSizePixel = 0
+			row.Parent = npcExpScroll
+			addCorner(row, 5)
+			makeLabel(row, string.format("%s [%s] (%dE)", s.DisplayName, s.Profession, s.RemainingEnergy or 0), UDim2.fromOffset(180, 36), UDim2.fromOffset(6, 2), 11, true)
+			local sendBtn = makeButton(row, "Send Scavenging (2E)", UDim2.fromOffset(130, 26), UDim2.fromOffset(188, 7), Color3.fromRGB(76, 116, 152))
+			local sid = s.SurvivorId
+			sendBtn.MouseButton1Click:Connect(function()
+				RequestExpeditionActionRemote:FireServer({ Action = "StartNpcExpedition", SurvivorId = sid })
+			end)
+			npcY += 44
+		end
+	end
+	npcExpScroll.CanvasSize = UDim2.fromOffset(0, npcY + 8)
+
+	for _, c in ipairs(tradeScroll:GetChildren()) do
+		if not c:IsA("UIListLayout") then c:Destroy() end
+	end
+	local trY = 0
+	for _, o in ipairs(tr.Offers or {}) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -6, 0, 42)
+		row.BackgroundColor3 = Color3.fromRGB(34, 38, 48)
+		row.BorderSizePixel = 0
+		row.Parent = tradeScroll
+		addCorner(row, 5)
+		makeLabel(row, string.format("%s (Stock: %d/%d)", o.DisplayName, o.RemainingStock or 0, o.MaxStock or 1), UDim2.fromOffset(255, 36), UDim2.fromOffset(6, 3), 11, true, if (o.RemainingStock or 0) > 0 then Color3.fromRGB(235, 240, 245) else Color3.fromRGB(145, 145, 150))
+		local tBtn = makeButton(row, "Trade", UDim2.fromOffset(72, 26), UDim2.fromOffset(266, 8), if (o.RemainingStock or 0) > 0 then Color3.fromRGB(52, 128, 78) else Color3.fromRGB(70, 74, 84))
+		local oid = o.OfferId
+		tBtn.MouseButton1Click:Connect(function()
+			RequestTradeActionRemote:FireServer({ Action = "ExecuteTrade", OfferId = oid })
+		end)
+		trY += 46
+	end
+	tradeScroll.CanvasSize = UDim2.fromOffset(0, trY + 8)
+end
+
+closeExpBtn.MouseButton1Click:Connect(function() expeditionPanel.Visible = false end)
+toggleExpeditionBtn.MouseButton1Click:Connect(function()
+	storagePanel.Visible = false
+	shelterPanel.Visible = false
+	survivorsPanel.Visible = false
+	expeditionPanel.Visible = not expeditionPanel.Visible
+	if expeditionPanel.Visible then renderExpeditionDrawer() end
+end)
+autoRationBtn.MouseButton1Click:Connect(function()
+	if not latestState then return end
+	RequestShelterActionRemote:FireServer({ Action = "SetAutoRation", Enabled = not latestState.AutoRationEnabled })
+end)
+mode3Btn.MouseButton1Click:Connect(function()
+	RequestShelterActionRemote:FireServer({ Action = "SetEpisodeMode", Mode = "ThreeDay" })
+end)
+mode7Btn.MouseButton1Click:Connect(function()
+	RequestShelterActionRemote:FireServer({ Action = "SetEpisodeMode", Mode = "SevenDay" })
+end)
+departReturnBtn.MouseButton1Click:Connect(function()
+	if not latestState then return end
+	local onExp = latestState.Expedition and latestState.Expedition.IsLocalOnExpedition
+	RequestExpeditionActionRemote:FireServer({ Action = if onExp then "ReturnHuman" else "DepartHuman" })
+end)
+
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then
 		return
@@ -1100,18 +1257,27 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if input.KeyCode == Enum.KeyCode.I then
 		shelterPanel.Visible = false
 		survivorsPanel.Visible = false
+		expeditionPanel.Visible = false
 		storagePanel.Visible = not storagePanel.Visible
 		renderStorageDrawer()
 	elseif input.KeyCode == Enum.KeyCode.H then
 		storagePanel.Visible = false
 		survivorsPanel.Visible = false
+		expeditionPanel.Visible = false
 		shelterPanel.Visible = not shelterPanel.Visible
 		renderShelterDrawer()
 	elseif input.KeyCode == Enum.KeyCode.R then
 		storagePanel.Visible = false
 		shelterPanel.Visible = false
+		expeditionPanel.Visible = false
 		survivorsPanel.Visible = not survivorsPanel.Visible
 		renderSurvivorsDrawer()
+	elseif input.KeyCode == Enum.KeyCode.T then
+		storagePanel.Visible = false
+		shelterPanel.Visible = false
+		survivorsPanel.Visible = false
+		expeditionPanel.Visible = not expeditionPanel.Visible
+		renderExpeditionDrawer()
 	end
 end)
 
@@ -1176,8 +1342,14 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 
 	-- Phase & Timer
 	local pInfo = PHASE_DISPLAY[state.Phase] or { Title = tostring(state.Phase), Color = Color3.fromRGB(240, 240, 240) }
+	local dayNum = math.max(1, tonumber(state.DayNumber) or 1)
+	local targetDays = math.max(1, tonumber(state.TargetDays) or 3)
 	if state.Phase == "Day" then
-		phaseLabel.Text = string.format("DAY %d — SHELTER", math.max(1, tonumber(state.DayNumber) or 1))
+		phaseLabel.Text = string.format("DAY %d / %d — SHELTER", dayNum, targetDays)
+	elseif state.Phase == "Sunset" then
+		phaseLabel.Text = string.format("DAY %d / %d — SUNSET", dayNum, targetDays)
+	elseif state.Phase == "Night" then
+		phaseLabel.Text = string.format("NIGHT %d / %d%s", dayNum, targetDays, if state.SupernaturalThreatsEnabled then "" else " (SANDBOX)")
 	else
 		phaseLabel.Text = pInfo.Title
 	end
@@ -1352,6 +1524,9 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 	end
 	if shelterPanel.Visible then
 		renderShelterDrawer()
+	end
+	if expeditionPanel.Visible then
+		renderExpeditionDrawer()
 	end
 	if survivorsPanel.Visible then
 		renderSurvivorsDrawer()

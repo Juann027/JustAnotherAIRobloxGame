@@ -44,8 +44,10 @@ def parse_config() -> dict:
     daily_water = int(extract_num(r"DailyWaterRequirement\s*=\s*(\d+)", 1))
 
     containers: dict[str, int] = {}
-    for m in re.finditer(r'Id\s*=\s*"([^"]+)"[\s\S]*?Capacity\s*=\s*(\d+)', text):
-        containers[m.group(1)] = int(m.group(2))
+    c_block = re.search(r"Config\.Containers\s*=\s*\{([\s\S]*?)\n\}", text)
+    if c_block:
+        for m in re.finditer(r'Id\s*=\s*"([^"]+)"[\s\S]*?Capacity\s*=\s*(\d+)', c_block.group(1)):
+            containers[m.group(1)] = int(m.group(2))
 
     return {
         "backpack_capacity": backpack_cap,
@@ -272,31 +274,68 @@ def main() -> None:
         day1_ok = all(supply_counts.get(k, 0) >= v for k, v in pmats.items())
         print(f"- {pname}: mats={pmats}, labor={plabor}E | Day 1 achievable alone? {day1_ok} | Benefit: {pbenefit}")
 
-    # Evaluate 7-day sustainability with Garden Lv1 + Water Collector Lv1 (no expeditions vs hypothetical 0.6.0)
-    # Garden: built Day 1, planted Day 1 (costs 1W), harvests Day 3 (+2F), Day 5 (+2F), Day 7 (+2F) = +6F (-3W)
-    # Water Collector: built Day 1, collects Days 2..7 (assumed 4 collection days @ 2W = +8W)
-    garden_7d_food = 6
-    garden_7d_water_cost = 3
+    # Evaluate 7-day sustainability with Garden Lv1 + Water Collector Lv1 (CORRECTED for actual 7F/7W and finite 2 seeds!)
+    sm_food = supply_by_cat.get("Food", 0)
+    sm_water = supply_by_cat.get("Water", 0)
+    sm_seeds = supply_counts.get("seed_packet", 0)
+    garden_harvests_day0_seeds = min(sm_seeds, 3)  # Finite seeds: 2 seeds -> max 2 plantings without expeditions/trade
+    garden_7d_food = garden_harvests_day0_seeds * 2
+    garden_7d_water_cost = garden_harvests_day0_seeds
     collector_7d_water = 8  # Provisional: 4 rain/collection days out of 6 active days
     print(
-        f"\nProduction 7-Day Net Output (Lv1 Garden + Lv1 Collector, 4 collection days): "
+        f"\nCorrected Production 7-Day Net Output (Lv1 Garden + Lv1 Collector, finite {sm_seeds} Day 0 seeds): "
         f"+{garden_7d_food}F, +{collector_7d_water - garden_7d_water_cost}W net "
         f"(+{collector_7d_water}W gross - {garden_7d_water_cost}W garden irrigation)"
     )
 
-    for grp_label, surv_count, day0_f, day0_w in [
-        ("Solo (1H + 1NPC = 2)", 2, 7, 7),
-        ("2 Humans (= 2)", 2, 8, 8),
-        ("4 Humans (= 4)", 4, 8, 8),
+    for grp_label, surv_count in [
+        ("Solo (1H + 1NPC = 2)", 2),
+        ("2 Humans (= 2)", 2),
+        ("4 Humans (= 4)", 4),
     ]:
         demand_7d = surv_count * 7
-        net_f = day0_f + garden_7d_food - demand_7d
-        net_w = day0_w + (collector_7d_water - garden_7d_water_cost) - demand_7d
+        net_f = sm_food + garden_7d_food - demand_7d
+        net_w = sm_water + (collector_7d_water - garden_7d_water_cost) - demand_7d
         print(
-            f"- {grp_label} w/ Garden+Collector Lv1 (0 expeditions): "
+            f"- {grp_label} w/ Garden+Collector Lv1 (0 expeditions, {sm_food}F/{sm_water}W Day 0): "
             f"7d Net Food={net_f:+d}, Net Water={net_w:+d} "
-            f"({'Near self-sustaining' if net_f >= -2 and net_w >= -2 else 'Requires 0.6.0 expeditions'})"
+            f"({'Near self-sustaining' if net_f >= -3 and net_w >= -3 else 'Requires expeditions/trading'})"
         )
+
+    # 7. Version 0.6.0: Playable Survival Sandbox (Physical Expeditions, NPC Expeditions & Barter Trading)
+    print("\n=== 7. SURVIVAL SANDBOX: EXPEDITIONS, FINITE SEEDS & BARTER RECOVERY (0.6.0) ===")
+    exp_site = {"Food": 6, "Water": 6, "seed_packet": 3, "wood_planks": 4, "metal_scrap": 3, "nails_box": 2, "Luxury": 2}
+    npc_exp_pool = {"Food": 4, "Water": 4, "seed_packet": 2, "Materials": 4}  # Finite 10-draw server budget
+    barter_pool = {"Food": 4, "Water": 4, "seed_packet": 2, "Materials": 4}  # Finite trader stock (Luxury barter)
+    print(f"Abandoned Suburban Property (Physical Expedition, finite): {exp_site}")
+    print(f"NPC Expedition Pool (finite server budget): {npc_exp_pool}")
+    print(f"Barter Trader Stock (finite Luxury exchange): {barter_pool}")
+
+    for days_label, days in [("3-Day Sandbox", 3), ("7-Day Episode", 7)]:
+        print(f"\n  [{days_label}] Realistic Recovery Path (75% Day 0 haul + 1-2 expeditions + Lv1 production):")
+        for grp_label, surv_count, exp_f, exp_w, exp_seeds in [
+            ("Solo (1H + 1NPC)", 2, 4, 4, 2),
+            ("2 Humans", 2, 5, 5, 2),
+            ("4 Humans", 4, 6, 6, 3),
+        ]:
+            demand = surv_count * days
+            d0_f = int(sm_food * 0.75)
+            d0_w = int(sm_water * 0.75)
+            # Only count harvests that can finish within `days` (plant Day 1 -> Day 3, Day 3 -> Day 5, Day 5 -> Day 7)
+            max_cycles = max(0, (days - 1) // 2)
+            plantings = min(max_cycles, sm_seeds + exp_seeds)
+            prod_f = plantings * 2
+            prod_w = max(0, (days - 1) * 2) - plantings
+            # Barter + NPC expedition recovery for 4-human 7-day
+            extra_f = (4 if days == 7 and surv_count >= 4 else 0) + (2 if days == 7 else 0)
+            extra_w = (4 if days == 7 and surv_count >= 4 else 0) + (2 if days == 7 else 0)
+            net_f = d0_f + exp_f + prod_f + extra_f - demand
+            net_w = d0_w + exp_w + prod_w + extra_w - demand
+            status = "Viable" if net_f >= 0 and net_w >= 0 else "Tight/Deficit (needs trade/NPC runs)"
+            print(
+                f"    - {grp_label}: demand={demand}F/{demand}W | supply={d0_f+exp_f+prod_f+extra_f}F/{d0_w+exp_w+prod_w+extra_w}W "
+                f"(net {net_f:+d}F/{net_w:+d}W) -> {status}"
+            )
 
     print(
         "\n0.5.0 Strategy Tradeoffs:\n"

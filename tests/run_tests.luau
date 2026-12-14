@@ -18,6 +18,8 @@ local SurvivalLogic = require("../src/shared/SurvivalLogic")
 local SurvivorRegistry = require("../src/shared/SurvivorRegistry")
 local MatchStateLogic = require("../src/shared/MatchStateLogic")
 local ProductionLogic = require("../src/shared/ProductionLogic")
+local ExpeditionLogic = require("../src/shared/ExpeditionLogic")
+local TradeLogic = require("../src/shared/TradeLogic")
 
 local passed = 0
 local failed = 0
@@ -350,7 +352,8 @@ runTest("Shelter orthogonal room state, night exposure gating, and container acc
 	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), true, "Damaged room still usable during Day")
 	assertTrue(ShelterLogic.GetRoomRepairRequirements(sh, "living_room", Config) ~= nil, "repair requirements exposed")
 
-	-- Night exposure on Living Room window makes Living Room and its tool_storage inaccessible
+	-- Night exposure on Living Room window makes Living Room and its tool_storage inaccessible when Horror Threats are enabled
+	m.SupernaturalThreatsEnabled = true
 	MatchStateLogic.SetPhase(m, "Night", Config)
 	assertEq(ShelterLogic.IsRoomExposed(sh, "living_room", m), true, "living_room exposed at night")
 	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), false, "exposed room unavailable at night")
@@ -814,6 +817,147 @@ runTest("Renewable Food (Garden) and Water (Water Collector) production integrat
 	local fHarvOk, _, fYield = ProductionLogic.HarvestGardenPlot(prod, (plot2 :: any).PlotId, "food_cabinet", sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
 	assertEq(fHarvOk, true, "Farmer harvested Plot 2")
 	assertEq(fYield, 3, "Farmer bonus yields 3 fresh_vegetables")
+end)
+
+-- 12. Version 0.6.0 Playable Survival Sandbox Tests
+runTest("Natural 3-day & 7-day multi-day progression in Sandbox mode (no supernatural threats, natural Dawn transitions)", function()
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	assertEq(m.SupernaturalThreatsEnabled, false, "supernatural threats disabled by default in 0.6.0 Sandbox")
+	assertEq(m.TargetDays, 3, "ThreeDay mode targets 3 days")
+
+	-- DayZero -> Day 1
+	assertEq(MatchStateLogic.Step(m, 30, Config).PhaseChangedTo, "Day", "DayZero -> Day 1")
+	assertEq(m.DayNumber, 1, "Day 1")
+
+	-- Day 1 -> Sunset -> Night 1 -> Natural Dawn Day 2 (NO AdvanceDevDay!)
+	assertEq(MatchStateLogic.Step(m, 40, Config).PhaseChangedTo, "Sunset", "Day 1 -> Sunset")
+	local dusk1 = MatchStateLogic.Step(m, 20, Config)
+	assertEq(dusk1.PhaseChangedTo, "Night", "Sunset -> Night 1")
+	assertEq(dusk1.ResolveDailyBoundary, true, "Day 1 boundary resolved once")
+
+	-- Night 1 in Sandbox mode: open windows MUST NOT trigger threats or defeat
+	local midNight = MatchStateLogic.Step(m, 3, Config)
+	assertEq(midNight.ThreatEvent, nil, "no supernatural threat in Sandbox mode")
+	assertEq(midNight.MatchEnded, nil, "no window breach defeat in Sandbox mode")
+
+	local dawn2 = MatchStateLogic.Step(m, 10, Config)
+	assertEq(dawn2.DawnStarted, true, "Night 1 -> natural Dawn Day 2")
+	assertEq(dawn2.NewDayNumber, 2, "DayNumber incremented to 2")
+	assertEq(m.Phase, "Day", "returned to Day phase")
+
+	-- Day 2 -> Night 2 -> Dawn Day 3 -> Night 3 -> Victory!
+	MatchStateLogic.Step(m, 40, Config) -- Sunset 2
+	MatchStateLogic.Step(m, 20, Config) -- Night 2
+	local dawn3 = MatchStateLogic.Step(m, 10, Config)
+	assertEq(dawn3.DawnStarted, true, "Night 2 -> natural Dawn Day 3")
+	assertEq(m.DayNumber, 3, "Day 3")
+
+	MatchStateLogic.Step(m, 40, Config) -- Sunset 3
+	MatchStateLogic.Step(m, 20, Config) -- Night 3
+	local end3 = MatchStateLogic.Step(m, 10, Config)
+	assertEq(end3.MatchEnded, "Victory", "Victory after surviving configured Day 3")
+
+	-- Verify SevenDay mode configuration
+	local m7 = MatchStateLogic.New(Config, true, "SevenDay")
+	assertEq(m7.TargetDays, 7, "SevenDay mode targets 7 days")
+end)
+
+runTest("Simplified Auto-Rationing allocates independently, avoids double-feeding, respects reservations, and reports shortages", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	local h1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local _, comp = SurvivorRegistry.LockMatchComposition(reg, 1, Config)
+
+	-- Supply only 1 Food and 2 Water (1 reserved Water -> only 1 accessible unreserved Water!)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "f1", "canned_beans", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "water_bottle", 2, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "food_cabinet", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "water_container", ItemCatalog)
+	InventoryLogic.ReserveResources(inv, "Reserved Water", { { ItemId = "water_bottle", Quantity = 1, Reusable = false } }, ItemCatalog)
+
+	-- Pre-feed Host manually -> AutoRation must NOT double-charge Host!
+	SurvivalLogic.ConsumeFood(h1.Survival, Config.Survival)
+
+	local sum = SurvivorRegistry.RunAutoRation(reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(sum.FedCount, 1, "only companion fed (Host already fed, no double-charge)")
+	assertEq(sum.WateredCount, 1, "only 1 unreserved water distributed (reserved water untouched)")
+	assertEq(#sum.UnwateredNames, 1, "shortage warning lists 1 unwatered survivor")
+	assertEq((comp :: any).Survival.FoodConsumedToday, 1, "companion fed")
+end)
+
+runTest("Expeditions enforce attendance, preserve Energy, prevent finite loot duplication, and support NPC Scavenger runs", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local exp = ExpeditionLogic.New(Config)
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	local h1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local _, comp = SurvivorRegistry.LockMatchComposition(reg, 1, Config)
+	local compId = (comp :: any).SurvivorId
+
+	-- Spend 1E from Host, depart to expedition, return -> Energy MUST remain 3E (never regenerated!)
+	SurvivorRegistry.SpendEnergy(reg, { h1.SurvivorId }, 1, "Maintenance", "living_room", "Home")
+	assertEq(ExpeditionLogic.DepartHuman(exp, reg, h1.SurvivorId, 1, Config), true, "Solo player can depart while companion guards shelter")
+	assertEq(h1.Team, "Expedition", "Host moved to Expedition team")
+	assertEq(h1.RemainingEnergy, 3, "departing preserves Energy")
+
+	-- Finite physical site pickup cannot be collected twice
+	assertEq(ExpeditionLogic.TryCollectSitePickup(exp, InventoryLogic, inv, "101", "suburb_01_canned_beans", "canned_beans", 1, ItemCatalog), true, "collect suburb pickup once")
+	assertEq(ExpeditionLogic.TryCollectSitePickup(exp, InventoryLogic, inv, "101", "suburb_01_canned_beans", "canned_beans", 1, ItemCatalog), false, "duplicate pickup rejected")
+
+	assertEq(ExpeditionLogic.ReturnHuman(exp, reg, h1.SurvivorId), true, "Host returned safely")
+	assertEq(h1.RemainingEnergy, 3, "returning preserves Energy")
+
+	-- Timed NPC Expedition (Scavenger bonus: 2 + 1 = 3 items from finite pool)
+	local compRec: any = comp
+	compRec.Profession = "Scavenger"
+	local poolBefore = ExpeditionLogic.GetRemainingNpcLootCount(exp)
+	local startOk = ExpeditionLogic.StartNpcExpedition(exp, SurvivorRegistry, reg, compId, 1, true, Config)
+	assertEq(startOk, true, "Scavenger NPC departed on timed run")
+	assertEq((comp :: any).RemainingEnergy, 2, "NPC spent 2E (4 -> 2)")
+
+	-- While companion is away, Host CANNOT leave shelter unattended!
+	assertEq(ExpeditionLogic.DepartHuman(exp, reg, h1.SurvivorId, 1, Config), false, "attendance guard blocks leaving shelter with 0 attendants")
+
+	-- Step timer -> NPC returns with 3 real items stored in shelter containers
+	local completed = ExpeditionLogic.StepNpcExpeditions(exp, 5, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(#completed, 1, "NPC expedition completed")
+	assertEq(#completed[1].CollectedItems, 3, "Scavenger brought back 3 items (2 base + 1 bonus)")
+	assertEq(ExpeditionLogic.GetRemainingNpcLootCount(exp), poolBefore - 3, "finite server pool decremented by 3")
+end)
+
+runTest("Basic Barter Trading exchanges Luxury for finite supplies, respects reservations, and prevents infinite loops", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local tr = TradeLogic.New(Config)
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	-- Store 2 chocolate_bar in general_crate, reserve 1 of them
+	InventoryLogic.TryPickupWorldItem(inv, "101", "c1", "chocolate_bar", 2, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "general_crate", ItemCatalog)
+	InventoryLogic.ReserveResources(inv, "Keep Choc", { { ItemId = "chocolate_bar", Quantity = 1, Reusable = false } }, ItemCatalog)
+
+	-- Trade 1 unreserved chocolate_bar -> 2 canned_beans (succeeds)
+	local ok1 = TradeLogic.ExecuteTrade(tr, "barter_choc_food", InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(ok1, true, "bartered 1 unreserved chocolate_bar for 2 canned_beans")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 2, "2 canned_beans stored in shelter")
+	assertEq(tr.RemainingStock.barter_choc_food, 1, "finite stock decremented 2 -> 1")
+
+	-- Second trade must fail because the remaining chocolate_bar is reserved!
+	local ok2 = TradeLogic.ExecuteTrade(tr, "barter_choc_food", InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(ok2, false, "reserved Luxury item cannot be traded")
+
+	-- Exhaust stock -> third trade rejected (no infinite loops)
+	tr.RemainingStock.barter_choc_food = 0
+	local ok3 = TradeLogic.ExecuteTrade(tr, "barter_choc_food", InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(ok3, false, "out-of-stock offer rejected")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

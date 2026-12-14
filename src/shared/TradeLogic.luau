@@ -1,0 +1,167 @@
+--!strict
+--[[
+	TradeLogic.luau
+	Pure Luau basic barter trading for Version 0.6.0.
+	Exchanges actual stored Luxury items for finite survival supplies (Food, Water,
+	Seeds, Materials) using InventoryLogic reservations & capacity checks.
+	Prevents infinite trade loops, reserved-item trading, and item loss/duplication.
+]]
+
+local TradeLogic = {}
+
+export type TradeState = {
+	RemainingStock: { [string]: number },
+}
+
+function TradeLogic.New(config: any): TradeState
+	local stock: { [string]: number } = {}
+	local offers = config.Trading and config.Trading.Offers or {}
+	for _, offer in ipairs(offers) do
+		stock[offer.OfferId] = offer.MaxStock or 1
+	end
+	return {
+		RemainingStock = stock,
+	}
+end
+
+function TradeLogic.Reset(state: TradeState, config: any)
+	state.RemainingStock = {}
+	local offers = config.Trading and config.Trading.Offers or {}
+	for _, offer in ipairs(offers) do
+		state.RemainingStock[offer.OfferId] = offer.MaxStock or 1
+	end
+end
+
+local function findOffer(config: any, offerId: string): any?
+	local offers = config.Trading and config.Trading.Offers or {}
+	for _, o in ipairs(offers) do
+		if o.OfferId == offerId then
+			return o
+		end
+	end
+	return nil
+end
+
+local function findDestinationContainer(
+	invLogic: any,
+	invState: any,
+	itemId: string,
+	quantity: number,
+	catalog: any,
+	accessFilter: (string) -> boolean
+): string?
+	local def = catalog.Get(itemId)
+	if not def then
+		return nil
+	end
+	local candidates: { string }
+	if def.Category == "Food" then
+		candidates = { "food_cabinet", "pantry_shelves", "refrigerator", "general_crate" }
+	elseif def.Category == "Water" then
+		candidates = { "water_container", "basement_water_tank", "refrigerator", "general_crate" }
+	elseif def.Category == "Tools" or def.Category == "Materials" then
+		candidates = { "tool_storage", "garage_rack", "basement_materials_rack", "general_crate" }
+	else
+		candidates = { "general_crate" }
+	end
+
+	for _, cid in ipairs(candidates) do
+		if invState.Containers[cid] and accessFilter(cid) then
+			-- Dry-run capacity check using container slots/categories
+			local container = invState.Containers[cid]
+			local catAllowed = true
+			if container.AllowedCategories then
+				catAllowed = false
+				for _, allowed in ipairs(container.AllowedCategories) do
+					if allowed == def.Category then
+						catAllowed = true
+						break
+					end
+				end
+			end
+			if catAllowed then
+				local used = invLogic.GetContainerUsedSlots(invState, cid, catalog)
+				local neededSlots = math.ceil(quantity / math.max(1, def.StackLimit)) * (def.SlotCost or 1)
+				if used + neededSlots <= container.Capacity then
+					return cid
+				end
+			end
+		end
+	end
+	return nil
+end
+
+function TradeLogic.ExecuteTrade(
+	state: TradeState,
+	offerId: string,
+	invLogic: any,
+	invState: any,
+	shelterLogic: any,
+	shelterState: any,
+	catalog: any,
+	config: any,
+	matchState: any?
+): (boolean, string)
+	local offer = findOffer(config, offerId)
+	if not offer then
+		return false, "Unknown trade offer"
+	end
+	local stockLeft = state.RemainingStock[offerId] or 0
+	if stockLeft <= 0 then
+		return false, "Trader is out of stock for " .. offer.DisplayName
+	end
+
+	local accessFilter = shelterLogic.MakeContainerAccessFilter(shelterState, matchState)
+
+	-- 1. Ensure destination storage has capacity BEFORE consuming payment!
+	local destCid = findDestinationContainer(invLogic, invState, offer.ReceiveItemId, offer.ReceiveQuantity, catalog, accessFilter)
+	if not destCid then
+		return false, "No accessible shelter container has space for the traded items"
+	end
+
+	-- 2. Reserve payment item from accessible, unreserved shelter storage
+	local reqs = {
+		{ ItemId = offer.GiveItemId, Quantity = offer.GiveQuantity, Reusable = false },
+	}
+	local resOk, resMsg, resId = invLogic.ReserveResources(invState, "Trade: " .. offer.DisplayName, reqs, catalog, accessFilter)
+	if not resOk or not resId then
+		return false, "Trade requires accessible unreserved item: " .. resMsg
+	end
+
+	-- 3. Insert traded goods first; if that fails for any reason, release reservation cleanly!
+	local addOk, addMsg = invLogic.AddItemToContainer(invState, destCid, offer.ReceiveItemId, offer.ReceiveQuantity, catalog)
+	if not addOk then
+		invLogic.ReleaseReservation(invState, resId)
+		return false, "Trade cancelled (storage full): " .. addMsg
+	end
+
+	-- 4. Commit payment reservation & decrement finite trader stock
+	local comOk, comMsg = invLogic.CommitReservation(invState, resId, catalog, accessFilter)
+	if not comOk then
+		invLogic.ReleaseReservation(invState, resId)
+		return false, "Trade commit failed: " .. comMsg
+	end
+
+	state.RemainingStock[offerId] = stockLeft - 1
+	return true, string.format("Traded %s (%d left in stock).", offer.DisplayName, state.RemainingStock[offerId])
+end
+
+function TradeLogic.GetOffersSummary(state: TradeState, config: any): { any }
+	local out = {}
+	local offers = config.Trading and config.Trading.Offers or {}
+	for _, o in ipairs(offers) do
+		table.insert(out, {
+			OfferId = o.OfferId,
+			DisplayName = o.DisplayName,
+			GiveItemId = o.GiveItemId,
+			GiveQuantity = o.GiveQuantity,
+			ReceiveItemId = o.ReceiveItemId,
+			ReceiveQuantity = o.ReceiveQuantity,
+			RemainingStock = state.RemainingStock[o.OfferId] or 0,
+			MaxStock = o.MaxStock or 1,
+		})
+	end
+	return out
+end
+
+return TradeLogic

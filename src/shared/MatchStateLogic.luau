@@ -24,6 +24,10 @@ export type ThreatState = {
 export type MatchState = {
 	Phase: string,
 	DayNumber: number,
+	TargetDays: number,
+	EpisodeMode: string,
+	SupernaturalThreatsEnabled: boolean,
+	AutoRationEnabled: boolean,
 	PhaseTimeRemaining: number,
 	PhaseTotalDuration: number,
 	DevFastMode: boolean,
@@ -50,17 +54,30 @@ local function createInitialWindows(): { [string]: WindowInfo }
 	}
 end
 
-function MatchStateLogic.GetPhaseDuration(phase: string, devFastMode: boolean, config: any): number
+function MatchStateLogic.GetPhaseDuration(phase: string, devFastMode: boolean, config: any, threatsEnabled: boolean?): number
+	if phase == config.Phases.Night and threatsEnabled == false and config.Sandbox then
+		return if devFastMode
+			then (config.Sandbox.DevSandboxNightDuration or 5)
+			else (config.Sandbox.SandboxNightDuration or 16)
+	end
 	local tableToUse = if devFastMode then config.DevPhaseDurations else config.PhaseDurations
 	return tableToUse[phase] or 30
 end
 
-function MatchStateLogic.New(config: any, devFastMode: boolean?): MatchState
+function MatchStateLogic.New(config: any, devFastMode: boolean?, episodeMode: string?): MatchState
 	local fastMode = if devFastMode ~= nil then devFastMode else config.DefaultDevFastMode
-	local duration = MatchStateLogic.GetPhaseDuration(config.Phases.DayZero, fastMode, config)
+	local sb = config.Sandbox or {}
+	local mode = episodeMode or sb.DefaultEpisodeMode or "ThreeDay"
+	local targetDays = (sb.EpisodeModes and sb.EpisodeModes[mode]) or 3
+	local threatsEnabled = sb.SupernaturalThreatsEnabled == true
+	local duration = MatchStateLogic.GetPhaseDuration(config.Phases.DayZero, fastMode, config, threatsEnabled)
 	return {
 		Phase = config.Phases.DayZero,
 		DayNumber = 0,
+		TargetDays = targetDays,
+		EpisodeMode = mode,
+		SupernaturalThreatsEnabled = threatsEnabled,
+		AutoRationEnabled = sb.AutoRationDefault == true,
 		PhaseTimeRemaining = duration,
 		PhaseTotalDuration = duration,
 		DevFastMode = fastMode,
@@ -79,8 +96,18 @@ function MatchStateLogic.New(config: any, devFastMode: boolean?): MatchState
 	}
 end
 
+function MatchStateLogic.SetEpisodeMode(state: MatchState, mode: string, config: any): (boolean, string)
+	local modes = config.Sandbox and config.Sandbox.EpisodeModes
+	if not modes or not modes[mode] then
+		return false, "Unknown episode mode: " .. tostring(mode)
+	end
+	state.EpisodeMode = mode
+	state.TargetDays = modes[mode]
+	return true, string.format("Episode mode set to %s (%d days).", mode, state.TargetDays)
+end
+
 function MatchStateLogic.Reset(state: MatchState, config: any)
-	local duration = MatchStateLogic.GetPhaseDuration(config.Phases.DayZero, state.DevFastMode, config)
+	local duration = MatchStateLogic.GetPhaseDuration(config.Phases.DayZero, state.DevFastMode, config, state.SupernaturalThreatsEnabled)
 	state.Phase = config.Phases.DayZero
 	state.DayNumber = 0
 	state.PhaseTimeRemaining = duration
@@ -184,7 +211,7 @@ function MatchStateLogic.SetPhase(state: MatchState, nextPhase: string, config: 
 		state.PhaseTotalDuration = 0
 		return
 	end
-	local duration = MatchStateLogic.GetPhaseDuration(nextPhase, state.DevFastMode, config)
+	local duration = MatchStateLogic.GetPhaseDuration(nextPhase, state.DevFastMode, config, state.SupernaturalThreatsEnabled)
 	state.PhaseTimeRemaining = duration
 	state.PhaseTotalDuration = duration
 end
@@ -200,6 +227,8 @@ end
 export type StepEvents = {
 	PhaseChangedTo: string?,
 	ResolveDailyBoundary: boolean,
+	DawnStarted: boolean,
+	NewDayNumber: number?,
 	ThreatEvent: string?, -- "WarningStarted" | "KnockingBlocked" | "Repelled" | "Breached"
 	MatchEnded: ("Victory" | "Defeat")?,
 }
@@ -208,6 +237,8 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 	local events: StepEvents = {
 		PhaseChangedTo = nil,
 		ResolveDailyBoundary = false,
+		DawnStarted = false,
+		NewDayNumber = nil,
 		ThreatEvent = nil,
 		MatchEnded = nil,
 	}
@@ -218,8 +249,8 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 
 	state.PhaseTimeRemaining = math.max(0, state.PhaseTimeRemaining - dt)
 
-	-- Nighttime horror threat update
-	if state.Phase == config.Phases.Night then
+	-- Nighttime horror threat update (ONLY active when SupernaturalThreatsEnabled == true)
+	if state.Phase == config.Phases.Night and state.SupernaturalThreatsEnabled then
 		local elapsedNight = state.PhaseTotalDuration - state.PhaseTimeRemaining
 		local triggerDelay = if state.DevFastMode
 			then config.NightThreat.DevTriggerDelay
@@ -291,14 +322,29 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 			MatchStateLogic.SetPhase(state, config.Phases.Night, config)
 			events.PhaseChangedTo = config.Phases.Night
 		elseif state.Phase == config.Phases.Night then
-			-- Survived the night!
-			MatchStateLogic.EndMatch(
-				state,
-				"Victory",
-				"Dawn breaks! You survived Day 1 and kept the shelter safe through the night.",
-				config
-			)
-			events.MatchEnded = "Victory"
+			-- Reset per-night threat state before next day or victory
+			state.Threat.Status = "Inactive"
+			state.Threat.TargetWindowId = nil
+			state.Threat.TargetRoomName = nil
+			state.Threat.TimeRemaining = 0
+			state.Threat.HasTriggeredTonight = false
+
+			if state.DayNumber >= state.TargetDays then
+				MatchStateLogic.EndMatch(
+					state,
+					"Victory",
+					string.format("Dawn breaks! You survived all %d days in the shelter.", state.TargetDays),
+					config
+				)
+				events.MatchEnded = "Victory"
+			else
+				-- Natural multi-day Dawn transition!
+				state.DayNumber += 1
+				MatchStateLogic.SetPhase(state, config.Phases.Day, config)
+				events.PhaseChangedTo = config.Phases.Day
+				events.DawnStarted = true
+				events.NewDayNumber = state.DayNumber
+			end
 		end
 	end
 

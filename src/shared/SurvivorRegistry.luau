@@ -18,7 +18,7 @@ local SurvivorRegistry = {}
 
 export type SurvivorType = "Human" | "NPC"
 export type TeamKind = "Home" | "Expedition"
-export type AssignmentKind = "Idle" | "ShelterMaintenance" | "UpgradeWork" | "RoomUnlockWork" | "ConstructionWork" | "ProductionWork"
+export type AssignmentKind = "Idle" | "ShelterMaintenance" | "UpgradeWork" | "RoomUnlockWork" | "ConstructionWork" | "ProductionWork" | "ExpeditionWork"
 export type BehaviorState = "Idle" | "Assigned" | "Working" | "Resting" | "Unavailable" | "Dead"
 
 export type SurvivorRecord = {
@@ -624,6 +624,87 @@ export type DailyBoundaryResult = {
 	AnySurvivorAlive: boolean,
 	TotalHumans: number,
 }
+
+export type AutoRationSummary = {
+	FedCount: number,
+	WateredCount: number,
+	UnfedNames: { string },
+	UnwateredNames: { string },
+}
+
+-- Optional automatic rationing before Dusk resolution (never generates items; skips already-fed & reserved/inaccessible stock)
+function SurvivorRegistry.RunAutoRation(
+	state: SurvivorRegistryState,
+	invLogic: any,
+	invState: any,
+	shelterLogic: any,
+	shelterState: any,
+	catalog: any,
+	config: any,
+	matchState: any?
+): AutoRationSummary
+	local summary: AutoRationSummary = {
+		FedCount = 0,
+		WateredCount = 0,
+		UnfedNames = {},
+		UnwateredNames = {},
+	}
+	if not shelterLogic.IsShelterFunctionAvailable(shelterState, "rationing", matchState) then
+		for _, sid in ipairs(state.SurvivorOrder) do
+			local rec = state.Survivors[sid]
+			if rec and rec.Survival.IsAlive then
+				if rec.Survival.FoodConsumedToday < 1 then
+					table.insert(summary.UnfedNames, rec.DisplayName)
+				end
+				if rec.Survival.WaterConsumedToday < 1 then
+					table.insert(summary.UnwateredNames, rec.DisplayName)
+				end
+			end
+		end
+		return summary
+	end
+
+	local accessFilter = shelterLogic.MakeContainerAccessFilter(shelterState, matchState)
+	for _, sid in ipairs(state.SurvivorOrder) do
+		local rec = state.Survivors[sid]
+		if rec and rec.Survival.IsAlive then
+			-- Independent Food allocation
+			if rec.Survival.FoodConsumedToday < 1 then
+				local cid, eid = invLogic.FindConsumableInShelter(invState, "Food", catalog, accessFilter)
+				if cid and eid then
+					local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, "Food", catalog)
+					if ok then
+						SurvivalLogic.ConsumeFood(rec.Survival, config.Survival)
+						SurvivorRegistry.RefreshSurvivorEnergyCap(rec, config)
+						summary.FedCount += 1
+					else
+						table.insert(summary.UnfedNames, rec.DisplayName)
+					end
+				else
+					table.insert(summary.UnfedNames, rec.DisplayName)
+				end
+			end
+
+			-- Independent Water allocation
+			if rec.Survival.WaterConsumedToday < 1 then
+				local cid, eid = invLogic.FindConsumableInShelter(invState, "Water", catalog, accessFilter)
+				if cid and eid then
+					local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, "Water", catalog)
+					if ok then
+						SurvivalLogic.ConsumeWater(rec.Survival, config.Survival)
+						SurvivorRegistry.RefreshSurvivorEnergyCap(rec, config)
+						summary.WateredCount += 1
+					else
+						table.insert(summary.UnwateredNames, rec.DisplayName)
+					end
+				else
+					table.insert(summary.UnwateredNames, rec.DisplayName)
+				end
+			end
+		end
+	end
+	return summary
+end
 
 -- Resolve daily survival boundary at Dusk (Sunset -> Night):
 -- Evaluates rations and updates MaxEnergy cap ONLY; does NOT grant fresh Energy during Night!

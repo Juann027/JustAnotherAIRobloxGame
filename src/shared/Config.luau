@@ -9,7 +9,7 @@
 
 local Config = {}
 
-Config.Version = "0.5.0"
+Config.Version = "0.6.0"
 
 -- Inventory
 Config.BackpackCapacity = 8
@@ -687,6 +687,91 @@ Config.DevPhaseDurations = {
 
 Config.DefaultDevFastMode = false
 
+-- Version 0.6.0: Survival Sandbox Mode & Multi-Day Episode Configuration
+Config.Sandbox = {
+	SupernaturalThreatsEnabled = false, -- Disabled by default during Phase I (Survival Sandbox)
+	DefaultEpisodeMode = "ThreeDay", -- "ThreeDay" (3 days) or "SevenDay" (7 days)
+	EpisodeModes = {
+		ThreeDay = 3,
+		SevenDay = 7,
+	},
+	SandboxNightDuration = 16, -- Calm, short night while supernatural threats are disabled
+	DevSandboxNightDuration = 5,
+	AutoRationDefault = false, -- Optional automatic rationing before Dusk resolution
+}
+
+-- Version 0.6.0: Expeditions (Physical Abandoned Suburban Property + Finite NPC Scavenging)
+Config.Expedition = {
+	SiteId = "abandoned_suburb",
+	SiteName = "Abandoned Suburban Property",
+	MaxDaysAwayForHuman = 1, -- Humans must return before Night ends
+	NpcEnergyCost = 2,
+	NpcDurationSeconds = 20,
+	DevNpcDurationSeconds = 4,
+	NpcBaseLootCount = 2,
+	ScavengerBonusLootCount = 1,
+	-- Finite server-authoritative NPC scavenging budget per match (cannot duplicate infinitely)
+	NpcLootPool = {
+		{ ItemId = "canned_beans", Quantity = 2 },
+		{ ItemId = "canned_soup", Quantity = 2 },
+		{ ItemId = "water_bottle", Quantity = 4 },
+		{ ItemId = "seed_packet", Quantity = 2 },
+		{ ItemId = "wood_planks", Quantity = 2 },
+		{ ItemId = "metal_scrap", Quantity = 2 },
+	},
+}
+
+-- Version 0.6.0: Basic Barter Trading (Finite Luxury -> Survival Resource exchange)
+Config.Trading = {
+	Offers = {
+		{
+			OfferId = "barter_choc_food",
+			DisplayName = "Chocolate -> 2x Canned Beans",
+			GiveItemId = "chocolate_bar",
+			GiveQuantity = 1,
+			ReceiveItemId = "canned_beans",
+			ReceiveQuantity = 2,
+			MaxStock = 2,
+		},
+		{
+			OfferId = "barter_choc_water",
+			DisplayName = "Chocolate -> 2x Water Bottle",
+			GiveItemId = "chocolate_bar",
+			GiveQuantity = 1,
+			ReceiveItemId = "water_bottle",
+			ReceiveQuantity = 2,
+			MaxStock = 2,
+		},
+		{
+			OfferId = "barter_candy_seeds",
+			DisplayName = "Candy Pack -> 2x Vegetable Seeds",
+			GiveItemId = "candy_pack",
+			GiveQuantity = 1,
+			ReceiveItemId = "seed_packet",
+			ReceiveQuantity = 2,
+			MaxStock = 2,
+		},
+		{
+			OfferId = "barter_coffee_materials",
+			DisplayName = "Coffee Tin -> 2x Wood Planks",
+			GiveItemId = "coffee_tin",
+			GiveQuantity = 1,
+			ReceiveItemId = "wood_planks",
+			ReceiveQuantity = 2,
+			MaxStock = 2,
+		},
+		{
+			OfferId = "barter_coffee_metal",
+			DisplayName = "Coffee Tin -> 2x Metal Scrap",
+			GiveItemId = "coffee_tin",
+			GiveQuantity = 1,
+			ReceiveItemId = "metal_scrap",
+			ReceiveQuantity = 2,
+			MaxStock = 2,
+		},
+	},
+}
+
 Config.WindowStates = {
 	Open = "Open",
 	Closed = "Closed",
@@ -709,6 +794,7 @@ Config.Audio = {
 Config.World = {
 	SupermarketOrigin = { X = 0, Y = 0, Z = 0 },
 	ShelterOrigin = { X = 0, Y = 0, Z = 260 },
+	ExpeditionOrigin = { X = 260, Y = 0, Z = 260 },
 	MaxPickupDistance = 16,
 	MaxInteractDistance = 18,
 }
