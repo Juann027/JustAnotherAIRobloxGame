@@ -960,6 +960,69 @@ runTest("Basic Barter Trading exchanges Luxury for finite supplies, respects res
 	assertEq(ok3, false, "out-of-stock offer rejected")
 end)
 
+-- 13. Version 0.7.0 Survival Integration & Correctness Regression Tests
+runTest("Functional physical Stamina: sprint drain, exhaustion threshold, dehydration cap, independent of Energy", function()
+	local s = SurvivalLogic.NewSurvivor(Config.Survival)
+	assertEq(s.Stamina, 100, "starts at 100 stamina")
+
+	-- Sprint until exhausted (100 / 18 = ~5.6s)
+	local sprinting = SurvivalLogic.StepStamina(s, 3.0, true, Config.Stamina)
+	assertEq(sprinting, true, "actively sprinting with stamina > 0")
+	assertTrue(s.Stamina < 50, "stamina drained during sprint")
+
+	SurvivalLogic.StepStamina(s, 4.0, true, Config.Stamina)
+	assertEq(s.Stamina, 0, "stamina hit 0")
+	assertEq(s.IsExhausted, true, "marked exhausted at 0 stamina")
+
+	-- Attempting to sprint at 12 stamina (< 20 threshold) must stay blocked
+	SurvivalLogic.StepStamina(s, 1.0, false, Config.Stamina) -- +12 -> 12
+	local blockedSprint = SurvivalLogic.StepStamina(s, 0.5, true, Config.Stamina)
+	assertEq(blockedSprint, false, "cannot sprint while exhausted below threshold")
+
+	-- Recover above 20 -> exhaustion clears
+	SurvivalLogic.StepStamina(s, 1.0, false, Config.Stamina)
+	assertEq(s.IsExhausted, false, "exhaustion cleared once above threshold")
+
+	-- Dehydration caps MaxStamina at 60 without affecting Energy
+	SurvivalLogic.ConsumeFood(s, Config.Survival)
+	SurvivalLogic.ResolveDayBoundary(s, Config.Survival)
+	assertEq(s.MaxStamina, 60, "dehydration caps MaxStamina to 60")
+	SurvivalLogic.StepStamina(s, 10.0, false, Config.Stamina)
+	assertEq(s.Stamina, 60, "stamina recovery respects dehydrated MaxStamina cap")
+end)
+
+runTest("0.7.0 correctness: auto-ration skips away/offline survivors and overdue HP penalty never heals injured humans", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local exp = ExpeditionLogic.New(Config, 4242)
+	local m = MatchStateLogic.New(Config, true, "SevenDay")
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	local h1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local _, comp = SurvivorRegistry.LockMatchComposition(reg, 1, Config)
+
+	InventoryLogic.TryPickupWorldItem(inv, "101", "f1", "canned_beans", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "water_bottle", 2, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "food_cabinet", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "water_container", ItemCatalog)
+
+	-- Host departs on expedition -> AutoRation must feed ONLY Companion at Home (not Host away!)
+	ExpeditionLogic.DepartHuman(exp, reg, h1.SurvivorId, 1, Config)
+	local autoSum = SurvivorRegistry.RunAutoRation(reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(autoSum.FedCount, 1, "only Home companion fed")
+	assertEq(autoSum.WateredCount, 1, "only Home companion watered")
+	assertEq(#autoSum.SkippedAwayOrOfflineNames, 1, "away human skipped cleanly")
+	assertEq((comp :: any).Survival.FoodConsumedToday, 1, "companion ate")
+	assertEq(h1.Survival.FoodConsumedToday, 0, "away human did not eat from shelter container")
+
+	-- Overdue return on an already critically injured human (HP = 5) must NEVER heal to 10!
+	h1.Survival.Health = 5
+	ExpeditionLogic.ResolveOverdueHumansAtDawn(exp, reg, 2, Config)
+	assertEq(h1.Survival.Health, 5, "overdue HP penalty never heals an injured survivor (<10 HP)")
+	assertEq(h1.Team, "Home", "overdue human returned to Home")
+end)
+
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
 	process.exit(1)

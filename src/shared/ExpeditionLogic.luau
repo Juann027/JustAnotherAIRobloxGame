@@ -39,6 +39,7 @@ export type ExpeditionState = {
 	RemainingNpcLootPool: { LootPoolEntry },
 	CollectedSitePickups: { [string]: boolean },
 	NextNpcExpeditionCounter: number,
+	RngSeed: number,
 }
 
 local function cloneLootPool(config: any): { LootPoolEntry }
@@ -53,22 +54,48 @@ local function cloneLootPool(config: any): { LootPoolEntry }
 	return out
 end
 
-function ExpeditionLogic.New(config: any): ExpeditionState
+function ExpeditionLogic.New(config: any, seed: number?): ExpeditionState
 	return {
 		ActiveHumanExpeditions = {},
 		ActiveNpcExpeditions = {},
 		RemainingNpcLootPool = cloneLootPool(config),
 		CollectedSitePickups = {},
 		NextNpcExpeditionCounter = 0,
+		RngSeed = seed or 1337,
 	}
 end
 
-function ExpeditionLogic.Reset(state: ExpeditionState, config: any)
+function ExpeditionLogic.Reset(state: ExpeditionState, config: any, seed: number?)
 	state.ActiveHumanExpeditions = {}
 	state.ActiveNpcExpeditions = {}
 	state.RemainingNpcLootPool = cloneLootPool(config)
 	state.CollectedSitePickups = {}
 	state.NextNpcExpeditionCounter = 0
+	state.RngSeed = seed or (state.RngSeed + 7919)
+end
+
+-- Simple deterministic seeded LCG for weighted finite-pool selection (never generates extra items)
+local function nextSeededInt(state: ExpeditionState, maxVal: number): number
+	state.RngSeed = (state.RngSeed * 1103515245 + 12345) % 2147483648
+	return (state.RngSeed % maxVal) + 1
+end
+
+local function drawWeightedEntry(state: ExpeditionState): LootPoolEntry?
+	local totalWeight = ExpeditionLogic.GetRemainingNpcLootCount(state)
+	if totalWeight <= 0 then
+		return nil
+	end
+	local roll = nextSeededInt(state, totalWeight)
+	local acc = 0
+	for _, entry in ipairs(state.RemainingNpcLootPool) do
+		if entry.Quantity > 0 then
+			acc += entry.Quantity
+			if roll <= acc then
+				return entry
+			end
+		end
+	end
+	return nil
 end
 
 function ExpeditionLogic.GetRemainingNpcLootCount(state: ExpeditionState): number
@@ -213,7 +240,9 @@ function ExpeditionLogic.ResolveOverdueHumansAtDawn(
 		local rec = regState.Survivors[sid]
 		ExpeditionLogic.ReturnHuman(state, regState, sid)
 		if rec and rec.Survival.IsAlive then
-			rec.Survival.Health = math.max(10, rec.Survival.Health - 25)
+			-- Provisional Sandbox overdue return rule: -25 HP penalty, clamped so it NEVER heals an injured survivor (<10 HP)!
+			local penalized = math.max(10, rec.Survival.Health - 25)
+			rec.Survival.Health = math.min(rec.Survival.Health, penalized)
 			table.insert(
 				warnings,
 				string.format("%s failed to return before night ended and returned exhausted (-25 HP)!", rec.DisplayName)
@@ -221,6 +250,20 @@ function ExpeditionLogic.ResolveOverdueHumansAtDawn(
 		end
 	end
 	return warnings
+end
+
+-- Remove any active NPC expedition if that NPC died mid-run
+function ExpeditionLogic.CleanupDeadNpcRuns(state: ExpeditionState, regState: any)
+	local deadIds: { string } = {}
+	for sid, _ in pairs(state.ActiveNpcExpeditions) do
+		local rec = regState.Survivors[sid]
+		if not rec or not rec.Survival.IsAlive then
+			table.insert(deadIds, sid)
+		end
+	end
+	for _, sid in ipairs(deadIds) do
+		state.ActiveNpcExpeditions[sid] = nil
+	end
 end
 
 -- Start a timed NPC scavenging expedition (finite server pool, costs Energy, prevents shelter labor)
@@ -367,14 +410,8 @@ function ExpeditionLogic.StepNpcExpeditions(
 			end
 
 			for _ = 1, drawCount do
-				-- Pick first non-empty entry deterministically (rotating variety across pool)
-				local chosenEntry: LootPoolEntry? = nil
-				for _, entry in ipairs(state.RemainingNpcLootPool) do
-					if entry.Quantity > 0 then
-						chosenEntry = entry
-						break
-					end
-				end
+				-- Seeded weighted draw from the finite server loot pool (strictly bounded, never generates extra items)
+				local chosenEntry = drawWeightedEntry(state)
 				if not chosenEntry then
 					break
 				end

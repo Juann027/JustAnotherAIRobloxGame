@@ -57,6 +57,7 @@ local RequestSurvivorActionRemote = getOrCreateRemote("RequestSurvivorAction")
 local RequestProductionActionRemote = getOrCreateRemote("RequestProductionAction")
 local RequestExpeditionActionRemote = getOrCreateRemote("RequestExpeditionAction")
 local RequestTradeActionRemote = getOrCreateRemote("RequestTradeAction")
+local RequestSprintStateRemote = getOrCreateRemote("RequestSprintState")
 local ContainerOpenedRemote = getOrCreateRemote("ContainerOpened")
 
 -- Authoritative State (Single Source of Truth)
@@ -65,11 +66,12 @@ local matchState = MatchStateLogic.New(Config, Config.DefaultDevFastMode)
 local inventoryState = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
 local shelterState = ShelterLogic.New(Config)
 local productionState = ProductionLogic.New(Config)
-local expeditionState = ExpeditionLogic.New(Config)
+local expeditionState = ExpeditionLogic.New(Config, os.time())
 local tradeState = TradeLogic.New(Config)
 local survivorRegistry = SurvivorRegistry.New()
 local playerJoinOrder: { string } = {}
 local rateLimitTimestamps: { [string]: number } = {}
+local playerSprintIntent: { [number]: boolean } = {}
 
 local function getPlayerKey(player: Player): string
 	return tostring(player.UserId)
@@ -212,6 +214,7 @@ local function syncShelterVisuals()
 			WorldBuilder.UpdateContainerVisual(rig, container.Capacity, accessible)
 		end
 	end
+	ExpeditionLogic.CleanupDeadNpcRuns(expeditionState, survivorRegistry)
 	syncNPCVisuals()
 end
 
@@ -730,6 +733,7 @@ local function resolveDailyBoundaryForAll(isSimulated: boolean)
 		end
 	end
 
+	ExpeditionLogic.CleanupDeadNpcRuns(expeditionState, survivorRegistry)
 	syncNPCVisuals()
 
 	if result.TotalHumans > 0 and not result.AnyHumanAlive and matchState.Phase ~= Config.Phases.MatchEnd then
@@ -874,6 +878,14 @@ local function allocateRationToSurvivor(
 		notifyPlayer(actorPlayer, "Selected survivor is not alive.", "Warning")
 		return
 	end
+	if not targetRec.IsPresent then
+		notifyPlayer(actorPlayer, targetRec.DisplayName .. " is currently disconnected and cannot be rationed.", "Warning")
+		return
+	end
+	if sourceKind == "Container" and targetRec.Team == "Expedition" then
+		notifyPlayer(actorPlayer, targetRec.DisplayName .. " is away on an expedition and cannot eat/drink from shelter containers.", "Warning")
+		return
+	end
 
 	if expectedKind == "Food" and targetRec.Survival.FoodConsumedToday >= Config.Survival.DailyFoodRequirement then
 		notifyPlayer(actorPlayer, targetRec.DisplayName .. " already ate today's food ration.", "Info")
@@ -924,7 +936,8 @@ local function allocateRationToSurvivor(
 			applySurvivorToHumanoid(targetPlr, targetRec.Survival)
 		end
 	else
-		syncNPCVisuals()
+		ExpeditionLogic.CleanupDeadNpcRuns(expeditionState, survivorRegistry)
+	syncNPCVisuals()
 	end
 
 	notifyAll(string.format("%s gave %s to %s (%s)", actorPlayer.Name, expectedKind, targetRec.DisplayName, survMsg), if survOk then "Success" else "Warning")
@@ -1330,7 +1343,8 @@ RequestSurvivorActionRemote.OnServerEvent:Connect(function(player: Player, paylo
 			matchState
 		)
 		if ok then
-			syncNPCVisuals()
+			ExpeditionLogic.CleanupDeadNpcRuns(expeditionState, survivorRegistry)
+	syncNPCVisuals()
 			notifyAll(msg, "Info")
 			broadcastState()
 		else
@@ -1340,7 +1354,8 @@ RequestSurvivorActionRemote.OnServerEvent:Connect(function(player: Player, paylo
 		if not isInShelterPhase() then return end
 		local ok, msg = SurvivorRegistry.AcceptCandidate(survivorRegistry, key, shelterState, ShelterLogic, Config, matchState)
 		if ok then
-			syncNPCVisuals()
+			ExpeditionLogic.CleanupDeadNpcRuns(expeditionState, survivorRegistry)
+	syncNPCVisuals()
 			notifyAll(player.Name .. ": " .. msg, "Success")
 			broadcastState()
 		else
@@ -1464,7 +1479,8 @@ RequestExpeditionActionRemote.OnServerEvent:Connect(function(player: Player, pay
 			expeditionState, SurvivorRegistry, survivorRegistry, npcId, matchState.DayNumber, matchState.DevFastMode, Config
 		)
 		if ok then
-			syncNPCVisuals()
+			ExpeditionLogic.CleanupDeadNpcRuns(expeditionState, survivorRegistry)
+	syncNPCVisuals()
 			notifyAll(player.Name .. ": " .. msg, "Success")
 			broadcastState()
 		else
@@ -1566,7 +1582,13 @@ RequestDevActionRemote.OnServerEvent:Connect(function(player: Player, action: un
 	end
 end)
 
--- Player lifecycle (preserves survivor Energy/Survival on rejoin; locks composition at Shelter arrival)
+-- Sprint Intent Remote (Server-authoritative physical Stamina — Version 0.7.0)
+RequestSprintStateRemote.OnServerEvent:Connect(function(player: Player, wantsSprint: unknown)
+	if typeof(wantsSprint) ~= "boolean" then return end
+	playerSprintIntent[player.UserId] = wantsSprint
+end)
+
+-- Player lifecycle (preserves survivor Energy, Survival, Team & Backpack inventory on disconnect/rejoin!)
 local function onPlayerAdded(player: Player)
 	local key = getPlayerKey(player)
 	if not table.find(playerJoinOrder, key) then
@@ -1574,8 +1596,13 @@ local function onPlayerAdded(player: Player)
 	end
 	ShelterLogic.AssignHostIfNeeded(shelterState, playerJoinOrder)
 	InventoryLogic.EnsurePlayer(inventoryState, key)
+
+	local existingRec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
+	local wasOnExpedition = existingRec ~= nil and existingRec.Team == "Expedition"
 	local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
-	rec.Location = if matchState.Phase == Config.Phases.DayZero then "Supermarket" else "living_room"
+	if not wasOnExpedition then
+		rec.Location = if matchState.Phase == Config.Phases.DayZero then "Supermarket" else "living_room"
+	end
 
 	local function handleCharacter()
 		task.wait(0.1)
@@ -1585,7 +1612,15 @@ local function onPlayerAdded(player: Player)
 			broadcastState()
 			return
 		end
-		teleportPlayerToCurrentArea(player, table.find(Players:GetPlayers(), player) or 1)
+		local idx = table.find(Players:GetPlayers(), player) or 1
+		if r and r.Team == "Expedition" and matchState.Phase ~= Config.Phases.DayZero and matchState.Phase ~= Config.Phases.MatchEnd then
+			local rp = getPlayerRootPart(player)
+			if rp then
+				rp.CFrame = world.ExpeditionSpawns[((idx - 1) % #world.ExpeditionSpawns) + 1]
+			end
+		else
+			teleportPlayerToCurrentArea(player, idx)
+		end
 		if r then
 			applySurvivorToHumanoid(player, r.Survival)
 		end
@@ -1600,20 +1635,31 @@ local function onPlayerAdded(player: Player)
 end
 
 local function onPlayerRemoving(player: Player)
+	playerSprintIntent[player.UserId] = nil
 	local key = getPlayerKey(player)
 	local idx = table.find(playerJoinOrder, key)
 	if idx then
 		table.remove(playerJoinOrder, idx)
 	end
 	local prevHost = shelterState.HostPlayerKey
-	local newHost = ShelterLogic.OnPlayerDisconnected(shelterState, key, playerJoinOrder)
+	-- Prefer living connected players for host succession
+	local livingOrder: { string } = {}
+	for _, pk in ipairs(playerJoinOrder) do
+		local uid = tonumber(pk)
+		local r = if uid then SurvivorRegistry.GetByUserId(survivorRegistry, uid) else nil
+		if r and r.Survival.IsAlive then
+			table.insert(livingOrder, pk)
+		end
+	end
+	local candidates = if #livingOrder > 0 then livingOrder else playerJoinOrder
+	local newHost = ShelterLogic.OnPlayerDisconnected(shelterState, key, candidates)
 	if prevHost == key and newHost then
 		notifyAll("Shelter host disconnected — host authority transferred.", "Info")
 	end
 
-	-- Preserve human's survivor & Energy record in case they rejoin mid-match (Section 5 & 14)
+	-- Preserve BOTH SurvivorRegistry record AND Backpack inventory in case the player rejoins mid-match!
+	-- (Prevents item loss AND prevents duplicate re-collection; cleared cleanly on Match Reset.)
 	SurvivorRegistry.MarkHumanDisconnected(survivorRegistry, player.UserId)
-	InventoryLogic.RemovePlayer(inventoryState, key)
 	task.defer(broadcastState)
 end
 
@@ -1638,6 +1684,21 @@ RunService.Heartbeat:Connect(function(dt: number)
 	elapsed += dt
 	syncAccumulator += dt
 
+	-- Step server-authoritative physical Stamina & Sprint WalkSpeed (independent of daily labor Energy!)
+	if matchState.Phase ~= Config.Phases.MatchEnd then
+		for _, p in ipairs(Players:GetPlayers()) do
+			local rec = SurvivorRegistry.GetByUserId(survivorRegistry, p.UserId)
+			local char = p.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if rec and hum and rec.Survival.IsAlive then
+				local moving = hum.MoveDirection.Magnitude > 0.1
+				local wantsSprint = (playerSprintIntent[p.UserId] == true) and moving
+				local isSprinting = SurvivalLogic.StepStamina(rec.Survival, dt, wantsSprint, Config.Stamina)
+				hum.WalkSpeed = if isSprinting then Config.Stamina.SprintSpeed else Config.Stamina.WalkSpeed
+			end
+		end
+	end
+
 	-- Step timed NPC expeditions
 	if isInShelterPhase() then
 		local completedRuns = ExpeditionLogic.StepNpcExpeditions(
@@ -1645,7 +1706,8 @@ RunService.Heartbeat:Connect(function(dt: number)
 			ShelterLogic, shelterState, ItemCatalog, Config, matchState
 		)
 		if #completedRuns > 0 then
-			syncNPCVisuals()
+			ExpeditionLogic.CleanupDeadNpcRuns(expeditionState, survivorRegistry)
+	syncNPCVisuals()
 			for _, run in ipairs(completedRuns) do
 				local lootStr = if #run.CollectedItems > 0 then table.concat(run.CollectedItems, ", ") else "nothing"
 				local extra = if run.ReturnedToPoolCount > 0 then " (some items left behind: storage full)" else ""

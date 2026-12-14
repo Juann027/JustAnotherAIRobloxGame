@@ -84,4 +84,13 @@ Generated from [survival_economy.py](file:///C:/Users/Juan/.gemini/antigravity/s
   - **3-Day Sandbox**: Solo (`+5F/+6W`), 2 Humans (`+6F/+7W`), and 4 Humans (`+1F/+2W`) are all viable.
   - **7-Day Episode**: Solo (`+3F/+6W`) and 2 Humans (`+4F/+7W`) are viable; 4 Humans (`-5F/-2W` before extra barter/NPC runs) intentionally requires combining expeditions, NPC scavenging, Luxury barter, and Garden/Collector upgrades.
 
-*Note: All costs, capacities, Energy modifiers, expedition pools, and barter offers remain provisional and will be tuned further in `0.7.0`. No artificial daily free-supply replenishment is used.*
+## 8. Seven-Day Strategy Matrix & Balance Tuning (Version 0.7.0)
+- **Simulation Audit**: Evaluating Solo (`1H+1NPC`), 2H, 3H, and 4H across 6 strategies (Conservative, Agricultural, Expedition-Focused, Barter+Balanced, Early Construction, Early Recruitment) showed:
+  - **Solo & 2 Humans**: Healthy tradeoffs — passive/conservative play starves (`-3F/-3W`), early room unlocks or early recruitment are razor-thin (`-1F/+2W`), while Agricultural (`+1F/+2W`), Expedition-Focused (`+3F/+6W`), and Barter+Balanced (`+5F/+9W`) survive all 7 days with no single dominant strategy.
+  - **3–4 Humans Bottleneck Detected**: Previously, finite raw supply (`21F/21W`) left 4-Human groups (`28F/28W` demand) in an unavoidable deficit (`-9F/-5W`) without Lv2–3 production.
+- **Targeted 0.7.0 Tuning (Provisional, No Free Daily Supplies)**:
+  - Added `+1 emergency_ration` (`+2F`) and `+1 water_gallon` (`+2W`) to the finite `Expedition_AbandonedSuburb` site (`27` finite props total) and `+2 emergency_ration`, `+2 water_gallon`, `+2 seed_packet` to the finite NPC scavenging pool (`20` draws total).
+  - Combined with 4-Human labor (`16E/day`) enabling early **Garden Lv2** (`2` simultaneous plots) and **Water Collector Lv2** (`3W/day`), 3-Human and 4-Human co-op now have viable 7-day recovery paths while keeping Solo/2H tight.
+- **Pacing Tuning**: Kept standard `Day = 150s`, `Sunset = 45s`, shortened calm `SandboxNightDuration` to `12s` (`4s` in FastMode), and defaulted `Config.Sandbox.DefaultEpisodeMode = "SevenDay"` (with `ThreeDay` toggleable).
+
+*Note: All costs, capacities, Energy modifiers, expedition pools, and barter offers remain provisional until Phase II psychological horror (`0.8.x`) is integrated. No artificial daily free-supply replenishment is used.*

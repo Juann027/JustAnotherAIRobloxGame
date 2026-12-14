@@ -27,6 +27,7 @@ local RequestSurvivorActionRemote = Remotes:WaitForChild("RequestSurvivorAction"
 local RequestProductionActionRemote = Remotes:WaitForChild("RequestProductionAction") :: RemoteEvent
 local RequestExpeditionActionRemote = Remotes:WaitForChild("RequestExpeditionAction") :: RemoteEvent
 local RequestTradeActionRemote = Remotes:WaitForChild("RequestTradeAction") :: RemoteEvent
+local RequestSprintStateRemote = Remotes:WaitForChild("RequestSprintState") :: RemoteEvent
 local ContainerOpenedRemote = Remotes:WaitForChild("ContainerOpened") :: RemoteEvent
 
 -- Clean any existing HUD on respawn/reload
@@ -1254,7 +1255,9 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.I then
+	if input.KeyCode == Enum.KeyCode.LeftShift then
+		RequestSprintStateRemote:FireServer(true)
+	elseif input.KeyCode == Enum.KeyCode.I then
 		shelterPanel.Visible = false
 		survivorsPanel.Visible = false
 		expeditionPanel.Visible = false
@@ -1278,6 +1281,12 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		survivorsPanel.Visible = false
 		expeditionPanel.Visible = not expeditionPanel.Visible
 		renderExpeditionDrawer()
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.KeyCode == Enum.KeyCode.LeftShift then
+		RequestSprintStateRemote:FireServer(false)
 	end
 end)
 
@@ -1370,8 +1379,12 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 	if surv then
 		hpLabel.Text = string.format("Health: %d / %d", math.floor(surv.Health), math.floor(surv.MaxHealth))
 		hpLabel.TextColor3 = if surv.MaxHealth < 100 then Color3.fromRGB(255, 130, 110) else Color3.fromRGB(120, 230, 145)
-		staminaLabel.Text = string.format("Stamina: %d / %d", math.floor(surv.Stamina), math.floor(surv.MaxStamina))
-		staminaLabel.TextColor3 = if surv.MaxStamina < 100 then Color3.fromRGB(255, 195, 100) else Color3.fromRGB(120, 195, 245)
+		local exhaustTag = if surv.IsExhausted then " [EXHAUSTED]" elseif surv.MaxStamina < 100 then " [DEHYDRATED]" else " [Shift]"
+		staminaLabel.Text = string.format("Stamina: %d / %d%s", math.floor(surv.Stamina), math.floor(surv.MaxStamina), exhaustTag)
+		staminaLabel.TextColor3 = if surv.IsExhausted
+			then Color3.fromRGB(255, 115, 115)
+			elseif surv.MaxStamina < 100 then Color3.fromRGB(255, 195, 100)
+			else Color3.fromRGB(120, 195, 245)
 
 		local ate = (surv.FoodConsumedToday or 0) >= 1
 		local drank = (surv.WaterConsumedToday or 0) >= 1
@@ -1480,22 +1493,46 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 		threatBanner.Visible = false
 	end
 
-	-- Contextual Objective Hint
+	-- Contextual Objective Hint (Actionable Status: Expeditions, Shortages, Projects, Phase)
+	local onExp = state.Expedition and state.Expedition.IsLocalOnExpedition == true
+	local livingCount = 0
+	for _, s in ipairs(state.Survivors or {}) do
+		if s.IsAlive and s.IsPresent ~= false then livingCount += 1 end
+	end
+	local availFood = avail.Food or 0
+	local availWater = avail.Water or 0
+	local shortageParts = {}
+	if livingCount > 0 and availFood < livingCount then
+		table.insert(shortageParts, string.format("Need %d Food", livingCount - availFood))
+	end
+	if livingCount > 0 and availWater < livingCount then
+		table.insert(shortageParts, string.format("Need %d Water", livingCount - availWater))
+	end
+	local shortageText = if #shortageParts > 0 then (" | SHORTAGE: " .. table.concat(shortageParts, ", ")) else ""
+
 	if state.Phase == "DayZero" then
-		objectiveLabel.Text = "DAY 0: Collect supplies [E]. Press [I] to inspect/drop items if backpack fills!"
+		objectiveLabel.Text = "DAY 0: Scavenge supplies [E] (Hold Shift to Sprint). Press [I] to manage backpack."
+	elseif onExp and state.Phase ~= "MatchEnd" then
+		objectiveLabel.Text = "EXPEDITION (Abandoned Suburb): Scavenge [E] and return via Exit Gate or [T] before Night!"
 	elseif state.Phase == "Day" then
 		if #entries > 0 then
-			objectiveLabel.Text = "SHELTER: Open any storage container [E] or press [I] to deposit items."
+			objectiveLabel.Text = "SHELTER: Deposit backpack items [E]/[I]." .. shortageText
 		else
-			objectiveLabel.Text = "SHELTER: Press [I] to manage containers/reservations, ration food/water, cover windows."
+			objectiveLabel.Text = "SHELTER: [H] Build/Produce | [R] Ration/Recruit | [T] Expeditions/Barter" .. shortageText
 		end
 	elseif state.Phase == "Sunset" then
-		objectiveLabel.Text = "SUNSET: Cover exposed windows before Nightfall and consume daily rations."
+		objectiveLabel.Text = string.format(
+			"SUNSET: %s before Nightfall!%s",
+			if state.AutoRationEnabled then "Auto-Ration will feed Home team" else "Allocate rations [R] or enable Auto-Ration [T]",
+			shortageText
+		)
 	elseif state.Phase == "Night" then
-		if #exposed > 0 then
-			objectiveLabel.Text = "NIGHT: Warning — you have exposed windows! Close & Cover them immediately!"
+		if state.SupernaturalThreatsEnabled then
+			objectiveLabel.Text = if #exposed > 0
+				then "NIGHT: Warning — you have exposed windows! Close & Cover them immediately!"
+				else "NIGHT: All windows covered. Stay inside and survive until dawn."
 		else
-			objectiveLabel.Text = "NIGHT: All windows covered. Stay inside and survive until dawn."
+			objectiveLabel.Text = string.format("NIGHT %d / %d (SANDBOX): Resting until Dawn...", dayNum, targetDays)
 		end
 	else
 		objectiveLabel.Text = "Match ended. Click 'Restart Match' to play again."
@@ -1505,7 +1542,7 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 	if state.Phase == "MatchEnd" then
 		endModal.Visible = true
 		if state.Outcome == "Victory" then
-			endTitleLabel.Text = "SURVIVED THE NIGHT"
+			endTitleLabel.Text = string.format("SURVIVED ALL %d DAYS", targetDays)
 			endTitleLabel.TextColor3 = Color3.fromRGB(115, 240, 145)
 		else
 			endTitleLabel.Text = "DEFEAT"

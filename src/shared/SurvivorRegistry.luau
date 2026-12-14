@@ -630,9 +630,12 @@ export type AutoRationSummary = {
 	WateredCount: number,
 	UnfedNames: { string },
 	UnwateredNames: { string },
+	SkippedAwayOrOfflineNames: { string },
 }
 
--- Optional automatic rationing before Dusk resolution (never generates items; skips already-fed & reserved/inaccessible stock)
+-- Optional automatic rationing before Dusk resolution:
+-- Only rations living survivors physically present at the shelter (Team == "Home" and IsPresent).
+-- Never generates items; skips already-fed & reserved/inaccessible stock.
 function SurvivorRegistry.RunAutoRation(
 	state: SurvivorRegistryState,
 	invLogic: any,
@@ -648,11 +651,12 @@ function SurvivorRegistry.RunAutoRation(
 		WateredCount = 0,
 		UnfedNames = {},
 		UnwateredNames = {},
+		SkippedAwayOrOfflineNames = {},
 	}
 	if not shelterLogic.IsShelterFunctionAvailable(shelterState, "rationing", matchState) then
 		for _, sid in ipairs(state.SurvivorOrder) do
 			local rec = state.Survivors[sid]
-			if rec and rec.Survival.IsAlive then
+			if rec and rec.Survival.IsAlive and rec.IsPresent and rec.Team == "Home" then
 				if rec.Survival.FoodConsumedToday < 1 then
 					table.insert(summary.UnfedNames, rec.DisplayName)
 				end
@@ -668,37 +672,41 @@ function SurvivorRegistry.RunAutoRation(
 	for _, sid in ipairs(state.SurvivorOrder) do
 		local rec = state.Survivors[sid]
 		if rec and rec.Survival.IsAlive then
-			-- Independent Food allocation
-			if rec.Survival.FoodConsumedToday < 1 then
-				local cid, eid = invLogic.FindConsumableInShelter(invState, "Food", catalog, accessFilter)
-				if cid and eid then
-					local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, "Food", catalog)
-					if ok then
-						SurvivalLogic.ConsumeFood(rec.Survival, config.Survival)
-						SurvivorRegistry.RefreshSurvivorEnergyCap(rec, config)
-						summary.FedCount += 1
+			if not rec.IsPresent or rec.Team ~= "Home" then
+				table.insert(summary.SkippedAwayOrOfflineNames, rec.DisplayName)
+			else
+				-- Independent Food allocation
+				if rec.Survival.FoodConsumedToday < 1 then
+					local cid, eid = invLogic.FindConsumableInShelter(invState, "Food", catalog, accessFilter)
+					if cid and eid then
+						local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, "Food", catalog)
+						if ok then
+							SurvivalLogic.ConsumeFood(rec.Survival, config.Survival)
+							SurvivorRegistry.RefreshSurvivorEnergyCap(rec, config)
+							summary.FedCount += 1
+						else
+							table.insert(summary.UnfedNames, rec.DisplayName)
+						end
 					else
 						table.insert(summary.UnfedNames, rec.DisplayName)
 					end
-				else
-					table.insert(summary.UnfedNames, rec.DisplayName)
 				end
-			end
 
-			-- Independent Water allocation
-			if rec.Survival.WaterConsumedToday < 1 then
-				local cid, eid = invLogic.FindConsumableInShelter(invState, "Water", catalog, accessFilter)
-				if cid and eid then
-					local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, "Water", catalog)
-					if ok then
-						SurvivalLogic.ConsumeWater(rec.Survival, config.Survival)
-						SurvivorRegistry.RefreshSurvivorEnergyCap(rec, config)
-						summary.WateredCount += 1
+				-- Independent Water allocation
+				if rec.Survival.WaterConsumedToday < 1 then
+					local cid, eid = invLogic.FindConsumableInShelter(invState, "Water", catalog, accessFilter)
+					if cid and eid then
+						local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, "Water", catalog)
+						if ok then
+							SurvivalLogic.ConsumeWater(rec.Survival, config.Survival)
+							SurvivorRegistry.RefreshSurvivorEnergyCap(rec, config)
+							summary.WateredCount += 1
+						else
+							table.insert(summary.UnwateredNames, rec.DisplayName)
+						end
 					else
 						table.insert(summary.UnwateredNames, rec.DisplayName)
 					end
-				else
-					table.insert(summary.UnwateredNames, rec.DisplayName)
 				end
 			end
 		end

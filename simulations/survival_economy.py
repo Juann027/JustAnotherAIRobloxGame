@@ -337,6 +337,32 @@ def main() -> None:
                 f"(net {net_f:+d}F/{net_w:+d}W) -> {status}"
             )
 
+    # 8. Version 0.7.0: 7-Day Multi-Group & Strategy Balance Matrix
+    print("\n=== 8. SEVEN-DAY STRATEGY & BALANCE MATRIX (0.7.0) ===")
+    # Total finite match supply across Supermarket (7F/7W/2S/4Lux) + Abandoned Suburb (6F/6W/3S/2Lux) + NPC Pool (4F/4W/2S) + Barter (4F/4W/2S)
+    max_raw_food = sm_food + 6 + 4 + 4  # 21F raw
+    max_raw_water = sm_water + 6 + 4 + 4  # 21W raw
+    max_seeds = sm_seeds + 3 + 2 + 2  # 9 seeds -> up to 9*2=18F (or 27F w/ Farmer) from Garden, limited by 3 growth cycles (6F-12F)
+    print(f"Total finite raw match supply (SM + Suburb + NPC Pool + Barter): {max_raw_food}F, {max_raw_water}W, {max_seeds} seeds")
+
+    strategies = [
+        ("Conservative (Day0 + 1 Exp, no production)", 0.85, 4, 4, 0, 0, 2, 2, 0),
+        ("Agricultural (Garden Lv1 + Collector Lv1 + 1 Exp)", 0.80, 4, 4, 3, 10, 0, 0, 0),
+        ("Expedition-Focused (Full Suburb + NPC Pool)", 0.80, 10, 10, 1, 6, 0, 0, 0),
+        ("Barter + Balanced (Suburb + Barter + Collector Lv1)", 0.80, 6, 6, 2, 10, 4, 4, 0),
+        ("Early Construction (Unlock Room Day 1 -> delays Prod)", 0.70, 5, 5, 1, 6, 2, 2, 0),
+        ("Early Recruitment (+1 NPC Day 2 + Balanced)", 0.80, 6, 6, 2, 10, 4, 4, 6),
+    ]
+    for grp_name, base_surv in [("Solo (1H+1NPC)", 2), ("2 Humans", 2), ("3 Humans", 3), ("4 Humans", 4)]:
+        print(f"\n  Group: {grp_name}")
+        for s_name, d0_eff, exp_f, exp_w, harvests, coll_w, bar_f, bar_w, extra_upkeep in strategies:
+            demand = base_surv * 7 + extra_upkeep
+            sup_f = int(sm_food * d0_eff) + exp_f + harvests * 2 + bar_f
+            sup_w = int(sm_water * d0_eff) + exp_w + max(0, coll_w - harvests) + bar_w
+            nf, nw = sup_f - demand, sup_w - demand
+            verdict = "SURVIVES" if nf >= 0 and nw >= 0 else ("RAZOR-THIN" if nf >= -2 and nw >= -2 else "STARVATION SPIRAL")
+            print(f"    - {s_name:52s} -> Net {nf:+3d}F / {nw:+3d}W [{verdict}]")
+
     print(
         "\n0.5.0 Strategy Tradeoffs:\n"
         "  1. Food Priority (Garden Lv1): Costs 1 wood + 1 nails + 3E; yields +6F over 7d (+9F with Farmer), "
