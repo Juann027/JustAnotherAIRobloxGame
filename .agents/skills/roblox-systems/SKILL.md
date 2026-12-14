@@ -1,0 +1,24 @@
+---
+name: roblox-systems
+description: Existing Luau/Rojo architecture, server authority, RemoteEvent validation, rate limiting, inventory/shelter integration, and Studio sync workflow.
+---
+
+# Roblox Systems Skill
+
+## Architecture (`default.project.json`)
+- `src/shared/` -> `ReplicatedStorage.Shared`: Pure Luau modules (`Config`, `ItemCatalog`, `InventoryLogic`, `ShelterLogic`, `SurvivalLogic`, `MatchStateLogic`) runnable in both Roblox and Lune.
+- `src/server/` -> `ServerScriptService.Server`: `WorldBuilder` (procedural graybox/placeholders with stable `AssetKey`/IDs) and `GameManager.server.luau` (authoritative loop & remotes).
+- `src/client/` -> `StarterPlayerScripts.Client`: `HUDController.client.luau` (thin client renderer + remote dispatch).
+
+## Server Authority & Security
+- **Single Source of Truth**: Server owns all inventory stacks, containers, reservations, shelter room states, host authority, and match phases. Clients receive derived snapshots via `StateSync`.
+- **Never Trust Client Costs/IDs**: Upgrade costs, requirements, and reservations are always defined on the server (`Config` / `ShelterLogic`), never accepted as arbitrary client payloads.
+- **Validate Every Remote**:
+  - Type-check all payload fields and enforce positive integer quantities (`math.floor(n) == n`, finite, `>= 1`).
+  - Verify player is alive (`isPlayerAliveAndActive`), in the right phase, within interaction distance, and authorized (`isHost` for structural decisions, `isAuthorizedDev` for dev actions).
+  - Apply per-player rate limiting on state-mutating remotes.
+- **Multiplayer Consistency**: Handle concurrent requests atomically on the server main thread, preserve item conservation on failed transactions, and implement deterministic host succession on disconnect.
+
+## Rojo & Studio Sync
+- Git (`src/`) is the source of truth; `rojo build default.project.json -o build/<name>.rbxl` must succeed cleanly.
+- When syncing into a live Roblox Studio place via MCP, verify live state and remind the owner to Save/Publish to Roblox to persist cloud changes.

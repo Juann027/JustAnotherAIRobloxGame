@@ -1,0 +1,198 @@
+"""
+survival_economy.py
+Lightweight Python standard-library economy simulation for Version 0.3.0.
+Reads authoritative constants directly from src/shared/Config.luau,
+src/shared/ItemCatalog.luau, and src/server/WorldBuilder.luau so planning
+numbers stay grounded in the actual game source.
+
+Clearly separates:
+  1. Deterministic calculations derived from current source files.
+  2. Explicit behavioral assumptions (Day 0 collection efficiency / strategy).
+  3. Hypothetical future systems (0.4.0-0.6.0 production, expeditions, NPC recruitment).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_PATH = REPO_ROOT / "src" / "shared" / "Config.luau"
+CATALOG_PATH = REPO_ROOT / "src" / "shared" / "ItemCatalog.luau"
+WORLD_PATH = REPO_ROOT / "src" / "server" / "WorldBuilder.luau"
+
+
+@dataclass
+class ItemInfo:
+    item_id: str
+    category: str
+    stack_limit: int
+    resource_units: int
+    trade_value: int
+
+
+def parse_config() -> dict:
+    text = CONFIG_PATH.read_text(encoding="utf-8")
+
+    def extract_num(pattern: str, default: float) -> float:
+        m = re.search(pattern, text)
+        return float(m.group(1)) if m else default
+
+    backpack_cap = int(extract_num(r"Config\.BackpackCapacity\s*=\s*(\d+)", 8))
+    daily_food = int(extract_num(r"DailyFoodRequirement\s*=\s*(\d+)", 1))
+    daily_water = int(extract_num(r"DailyWaterRequirement\s*=\s*(\d+)", 1))
+
+    containers: dict[str, int] = {}
+    for m in re.finditer(r'Id\s*=\s*"([^"]+)"[\s\S]*?Capacity\s*=\s*(\d+)', text):
+        containers[m.group(1)] = int(m.group(2))
+
+    return {
+        "backpack_capacity": backpack_cap,
+        "daily_food": daily_food,
+        "daily_water": daily_water,
+        "containers": containers,
+    }
+
+
+def parse_catalog() -> dict[str, ItemInfo]:
+    text = CATALOG_PATH.read_text(encoding="utf-8")
+    items: dict[str, ItemInfo] = {}
+    pattern = re.compile(
+        r'Id\s*=\s*"([^"]+)"[\s\S]*?'
+        r'Category\s*=\s*"([^"]+)"[\s\S]*?'
+        r'StackLimit\s*=\s*(\d+)[\s\S]*?'
+        r'ResourceUnits\s*=\s*(\d+)[\s\S]*?'
+        r'TradeValue\s*=\s*(\d+)'
+    )
+    for m in pattern.finditer(text):
+        item = ItemInfo(
+            item_id=m.group(1),
+            category=m.group(2),
+            stack_limit=int(m.group(3)),
+            resource_units=int(m.group(4)),
+            trade_value=int(m.group(5)),
+        )
+        items[item.item_id] = item
+    return items
+
+
+def parse_supermarket_loot() -> list[str]:
+    text = WORLD_PATH.read_text(encoding="utf-8")
+    m = re.search(r"local SUPERMARKET_SPAWN_PLAN\s*=\s*\{([\s\S]*?)\n\}", text)
+    if not m:
+        return []
+    return re.findall(r'ItemId\s*=\s*"([^"]+)"', m.group(1))
+
+
+def main() -> None:
+    cfg = parse_config()
+    catalog = parse_catalog()
+    loot_ids = parse_supermarket_loot()
+
+    # 1. Deterministic Supermarket Supply Breakdown
+    supply_by_cat: dict[str, int] = {}
+    supply_counts: dict[str, int] = {}
+    for iid in loot_ids:
+        info = catalog[iid]
+        supply_counts[iid] = supply_counts.get(iid, 0) + 1
+        supply_by_cat[info.category] = supply_by_cat.get(info.category, 0) + info.resource_units
+
+    total_storage_slots = sum(cfg["containers"].values())
+
+    print("=== 1. DETERMINISTIC BASELINE (READ FROM SOURCE) ===")
+    print(f"Backpack capacity per human: {cfg['backpack_capacity']} slots")
+    print(f"Daily requirement per survivor: {cfg['daily_food']} Food, {cfg['daily_water']} Water")
+    print(f"Shelter containers ({len(cfg['containers'])}): {cfg['containers']} (Total: {total_storage_slots} slots)")
+    print(f"Supermarket pickups: {len(loot_ids)} physical props")
+    print(f"Supermarket total resource units by category: {supply_by_cat}")
+    print(
+        "Supermarket construction materials/tools: "
+        f"wood_planks={supply_counts.get('wood_planks', 0)}, "
+        f"metal_scrap={supply_counts.get('metal_scrap', 0)}, "
+        f"nails_box={supply_counts.get('nails_box', 0)}, "
+        f"toolbox={supply_counts.get('toolbox', 0)}, "
+        f"hammer={supply_counts.get('hammer', 0)}"
+    )
+
+    # 2. Group Demand Over 7 Days (Deterministic)
+    print("\n=== 2. GROUP DEMAND & 7-DAY DEFICIT ANALYSIS ===")
+    groups = [
+        ("Solo (1 human + 1 companion NPC)", 1, 1, 0),
+        ("2 humans (0 starting NPCs)", 2, 0, 0),
+        ("3 humans (0 starting NPCs)", 3, 0, 0),
+        ("4 humans (0 starting NPCs)", 4, 0, 0),
+        ("2 humans + 2 recruited NPCs (Day 3+)", 2, 0, 2),
+        ("4 humans + 2 recruited NPCs (Day 3+)", 4, 0, 2),
+    ]
+
+    sm_food = supply_by_cat.get("Food", 0)
+    sm_water = supply_by_cat.get("Water", 0)
+
+    for label, humans, start_npcs, recruited_npcs in groups:
+        # Assume recruited NPCs join on Day 3 (5 active days of upkeep out of 7)
+        day1_survivors = humans + start_npcs
+        peak_survivors = humans + start_npcs + recruited_npcs
+        food_7d = (day1_survivors * 7 + recruited_npcs * 5) * cfg["daily_food"]
+        water_7d = (day1_survivors * 7 + recruited_npcs * 5) * cfg["daily_water"]
+        # Behavioral assumption: each human grabs up to 8 slots; stacking lets 1 human carry ~12-14 food/water units max
+        assumed_food_cap = min(sm_food, humans * 7)
+        assumed_water_cap = min(sm_water, humans * 7)
+        food_gap = max(0, food_7d - assumed_food_cap)
+        water_gap = max(0, water_7d - assumed_water_cap)
+        daily_ext_food = food_gap / 6.0  # Days 2-7 external acquisition needed
+        daily_ext_water = water_gap / 6.0
+        print(
+            f"- {label}: daily={day1_survivors}->{peak_survivors} | "
+            f"7d demand={food_7d}F/{water_7d}W | "
+            f"est Day0 haul={assumed_food_cap}F/{assumed_water_cap}W | "
+            f"6-day gap={food_gap}F/{water_gap}W "
+            f"(needs ~{daily_ext_food:.1f}F + {daily_ext_water:.1f}W / day from expeditions/production/trade)"
+        )
+
+    # 3. Candidate 0.3.0 Shelter Upgrade & Unlock Costs vs Actual Supply
+    print("\n=== 3. CANDIDATE 0.3.0 UPGRADE COSTS VS SUPERMARKET SUPPLY ===")
+    upgrades = [
+        ("General Storage Expansion Lv1 (+4 slots)", {"wood_planks": 1, "nails_box": 1}, "reusable tool"),
+        ("General Storage Expansion Lv2 (+4 slots)", {"wood_planks": 2, "metal_scrap": 1, "nails_box": 1}, "reusable tool"),
+        ("Blocked Room Unlock (future/0.3.0 spec)", {"wood_planks": 2, "metal_scrap": 1}, "reusable tool"),
+    ]
+    for name, mats, tool in upgrades:
+        achievable_day1 = all(supply_counts.get(k, 0) >= v for k, v in mats.items())
+        print(f"- {name}: materials={mats} + {tool} | Achievable from Day 0 Supermarket alone? {achievable_day1}")
+
+    # 4. Strategy Comparison (Behavioral Assumptions + Hypothetical Future Systems)
+    print("\n=== 4. STRATEGY EVALUATION (ASSUMPTIONS & HYPOTHETICAL 0.4.0-0.6.0 SYSTEMS) ===")
+    strategies = [
+        (
+            "A. Food & Water Focus",
+            "Collects ~100% Food/Water on Day 0. Sustains 2 survivors for ~4-5 days without expeditions, "
+            "but delays Storage Expansion & Room Unlocks until materials are scavenged.",
+        ),
+        (
+            "B. Construction Materials Focus",
+            "Collects wood/metal/nails + 1 tool on Day 0. Unlocks General Storage Expansion Lv1 on Day 1, "
+            "but drops Day 0 Food/Water runway to ~2-3 days (requires early Day 2 expedition/trade).",
+        ),
+        (
+            "C. Additional Storage Investment",
+            "Base 68 shelter slots already holds >2x full Supermarket loot (24 items); Storage Expansion "
+            "becomes critical once multi-day expeditions (0.6.0) and production (0.5.0) accumulate bulk materials.",
+        ),
+        (
+            "D. Recruiting Additional Survivors (0.4.0+)",
+            "Each recruited NPC adds +1 Food & +1 Water/day (+5F/+5W over Days 3-7). Recruiting without "
+            "a matching expedition/production yield > +1F/+1W per NPC creates an unsustainable deficit.",
+        ),
+        (
+            "E. Future Water Collector / Agriculture (0.5.0+)",
+            "A hypothetical Water Collector yielding 2W/day covers 2 survivors permanently (breaks even in ~2 days "
+            "if costing 2 metal_scrap + 1 wood_planks); Agriculture yielding 2F/day similarly stabilizes 2 survivors.",
+        ),
+    ]
+    for title, note in strategies:
+        print(f"- {title}: {note}")
+
+
+if __name__ == "__main__":
+    main()

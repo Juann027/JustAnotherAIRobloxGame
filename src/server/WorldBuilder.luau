@@ -28,8 +28,11 @@ export type WindowRig = {
 export type ContainerRig = {
 	Id: string,
 	DisplayName: string,
+	RoomId: string?,
+	AllowedCategories: { string }?,
 	Part: BasePart,
 	Prompt: ProximityPrompt,
+	StatusLabel: TextLabel,
 }
 
 export type BuiltWorld = {
@@ -41,6 +44,8 @@ export type BuiltWorld = {
 	Containers: { [string]: ContainerRig },
 	StoragePrompt: ProximityPrompt, -- Kept for compatibility (points to general_crate)
 	Windows: { [string]: WindowRig },
+	BlockedRoomBarrierParts: { BasePart },
+	BlockedRoomLabel: TextLabel,
 	SoloCompanionModel: Model,
 }
 
@@ -662,7 +667,34 @@ function WorldBuilder.SetSilhouetteVisible(rig: WindowRig, visible: boolean, lig
 	rig.WarningLight.Brightness = lightBrightness
 end
 
-local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model)
+function WorldBuilder.UpdateContainerVisual(rig: ContainerRig, capacity: number, isAccessible: boolean)
+	local restrictText = if rig.AllowedCategories
+		then table.concat(rig.AllowedCategories, "/")
+		else "All Items"
+	if isAccessible then
+		rig.StatusLabel.Text = string.format("%s\n[%s | %d slots]", rig.DisplayName, restrictText, capacity)
+		rig.Prompt.Enabled = true
+	else
+		rig.StatusLabel.Text = string.format("%s\n[ROOM UNAVAILABLE]", rig.DisplayName)
+		rig.Prompt.Enabled = false
+	end
+end
+
+function WorldBuilder.ApplyBlockedRoomVisual(world: BuiltWorld, isUnlocked: boolean)
+	for _, p in ipairs(world.BlockedRoomBarrierParts) do
+		p.Transparency = if isUnlocked then 1 else 0
+		p.CanCollide = not isUnlocked
+	end
+	if isUnlocked then
+		world.BlockedRoomLabel.Text = "BLOCKED ROOM\n(UNLOCKED)"
+		world.BlockedRoomLabel.TextColor3 = Color3.fromRGB(120, 235, 145)
+	else
+		world.BlockedRoomLabel.Text = "BLOCKED ROOM\n(LOCKED)"
+		world.BlockedRoomLabel.TextColor3 = Color3.fromRGB(255, 185, 110)
+	end
+end
+
+local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model, { BasePart }, TextLabel)
 	local shFolder = Instance.new("Folder")
 	shFolder.Name = "DayOne_Shelter"
 	shFolder.Parent = root
@@ -832,21 +864,22 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		Color = Color3.fromRGB(84, 72, 64),
 		Parent = shFolder,
 	})
-	makePart({
+	local plank1 = makePart({
 		Name = "BarricadePlank1",
 		Size = Vector3.new(6.2, 0.9, 0.35),
 		CFrame = CFrame.new(origin + Vector3.new(12, 6.0, 0.45)) * CFrame.Angles(0, 0, math.rad(14)),
 		Color = Color3.fromRGB(132, 98, 66),
 		Parent = shFolder,
 	})
-	makePart({
+	local plank2 = makePart({
 		Name = "BarricadePlank2",
 		Size = Vector3.new(6.2, 0.9, 0.35),
 		CFrame = CFrame.new(origin + Vector3.new(12, 4.1, 0.45)) * CFrame.Angles(0, 0, math.rad(-12)),
 		Color = Color3.fromRGB(132, 98, 66),
 		Parent = shFolder,
 	})
-	addLabel(blockedDoor, "BLOCKED ROOM\n(SEALED — 0.5.0)", 2.2, Color3.fromRGB(255, 185, 110), UDim2.fromOffset(175, 44))
+	local blockedRoomBarrierParts: { BasePart } = { blockedDoor, plank1, plank2 }
+	local blockedRoomLabel = addLabel(blockedDoor, "BLOCKED ROOM\n(LOCKED)", 2.2, Color3.fromRGB(255, 185, 110), UDim2.fromOffset(175, 44))
 
 	-- Room Floor Markers / Simple Low-Poly Furniture Placeholders
 	-- Living Room (SW)
@@ -928,7 +961,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 			local restrictText = if spec.AllowedCategories
 				then table.concat(spec.AllowedCategories, "/")
 				else "All Items"
-			addLabel(
+			local statusLabel = addLabel(
 				cPart,
 				string.format("%s\n[%s | %d slots]", spec.DisplayName, restrictText, spec.Capacity),
 				place.Size.Y / 2 + 1.1,
@@ -948,8 +981,11 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 			containers[spec.Id] = {
 				Id = spec.Id,
 				DisplayName = spec.DisplayName,
+				RoomId = spec.RoomId,
+				AllowedCategories = spec.AllowedCategories,
 				Part = cPart,
 				Prompt = cPrompt,
+				StatusLabel = statusLabel,
 			}
 			if spec.Id == "general_crate" then
 				defaultStoragePrompt = cPrompt
@@ -1021,7 +1057,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		CFrame.new(origin + Vector3.new(-8, 3.5, 6), origin + Vector3.new(-20, 3.5, 10)),
 	}
 
-	return containers, storagePrompt, windows, spawns, companionModel
+	return containers, storagePrompt, windows, spawns, companionModel, blockedRoomBarrierParts, blockedRoomLabel
 end
 
 function WorldBuilder.BuildAll(): BuiltWorld
@@ -1050,7 +1086,7 @@ function WorldBuilder.BuildAll(): BuiltWorld
 	)
 
 	local pickupsFolder, smSpawns = buildSupermarket(root, smOrigin)
-	local containers, storagePrompt, windows, shSpawns, soloCompanion = buildShelter(root, shOrigin)
+	local containers, storagePrompt, windows, shSpawns, soloCompanion, blockedParts, blockedLabel = buildShelter(root, shOrigin)
 
 	return {
 		RootFolder = root,
@@ -1061,6 +1097,8 @@ function WorldBuilder.BuildAll(): BuiltWorld
 		Containers = containers,
 		StoragePrompt = storagePrompt,
 		Windows = windows,
+		BlockedRoomBarrierParts = blockedParts,
+		BlockedRoomLabel = blockedLabel,
 		SoloCompanionModel = soloCompanion,
 	}
 end
