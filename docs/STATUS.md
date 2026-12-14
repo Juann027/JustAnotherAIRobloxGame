@@ -1,56 +1,58 @@
 # Status and handoff
 
 ## Current milestone
-- **0.6.0 — Playable Survival Sandbox**: Implemented on branch `phase/0.6.0-survival-sandbox` (stacked on unmerged PR #5 `phase/0.5.0-construction-production`).
-- Updated `docs/ROADMAP.md` with the 3-phase strategy (Phase I: Survival Foundation `0.6.0`–`0.7.0`, Phase II: Psychological Horror `0.8.x`, Phase III: Complete Experience `0.9.0`–`1.0.0`).
-- Audited actual `WorldBuilder.SUPERMARKET_SPAWN_PLAN` counts (`7F / 7W / 2 seed_packet`, correcting older `8F / 8W` docs), modeled finite seeds, physical/NPC expeditions, and Luxury barter recovery paths in `simulations/survival_economy.py`, and updated `docs/ECONOMY.md`.
+- **0.7.0 — Survival Integration & Balance**: Implemented on branch `phase/0.7.0-survival-integration` (stacked on unmerged PR #6 `phase/0.6.0-survival-sandbox`).
+- Consolidated the complete Phase I seven-day Survival Sandbox baseline: fixed all 7 targeted 0.6.0 correctness issues, completed functional physical Stamina, extended the 7-day strategy economy simulation, tuned 3–4 player co-op finite loot and Sandbox pacing, improved HUD usability, and verified a full natural 7-day playthrough + legitimate deprivation defeat in live Roblox Studio.
 
-## Implemented features (0.6.0)
-- **Natural Multi-Day Survival Loop & Sandbox Mode (`src/shared/Config.luau`, `src/shared/MatchStateLogic.luau`, `src/server/GameManager.server.luau`)**:
-  - Natural timer-based progression without developer commands: `DayZero -> Day 1 -> Sunset -> Night -> Dawn Day 2 -> ... -> Final Day -> Victory` (or `Defeat` on survival deprivation).
-  - Configurable episode duration: `ThreeDay` (3-day sandbox default) and `SevenDay` (7-day standard episode), switchable by the shelter host.
-  - `Config.Sandbox.SupernaturalThreatsEnabled = false` by default: disables supernatural window threats, entities, window-breach defeats, and nighttime room lockouts while preserving the existing horror code for `0.8.x`; uses a short calm night (`16s` standard, `5s` FastMode).
-  - Single-clock Dawn transition (`events.DawnStarted`) automatically renews daily Energy once per day, advances Garden growth & Water Collector collection, preserves construction progress, and resolves overdue expeditions.
-- **Simplified Auto/Manual Rationing (`src/shared/SurvivorRegistry.luau`)**:
-  - Preserves manual individual rationing and adds a host-toggleable `Auto-Ration` policy (`SurvivorRegistry.RunAutoRation`) executed automatically before Dusk resolution.
-  - Distributes accessible, unreserved Food and Water independently, skips already-fed/hydrated survivors (never double-charges), never generates resources, and broadcasts readable shortage warnings when stock is insufficient.
-- **Physical Expeditions & Team Management (`src/shared/ExpeditionLogic.luau`, `src/server/WorldBuilder.luau`)**:
-  - Minimal graybox scavenging site (`Expedition_AbandonedSuburb` at `Config.World.ExpeditionOrigin`) with house, detached garage, planter bench, return-to-shelter `ProximityPrompt` gate, and `25` finite physical `ProximityPrompt` pickups (`6F`, `6W`, `3 seed_packet`, `4 wood_planks`, `3 metal_scrap`, `2 nails_box`, `1 toolbox`, `2 Luxury`).
-  - Integrates with `SurvivorRegistry` Home vs Expedition teams without regenerating or duplicating Energy, prevents expedition survivors from simultaneously doing Home construction, enforces the shelter attendance guard (cannot leave shelter with `0` living attendants; Solo player can leave Companion NPC at Home), warns at Sunset, and enforces 1-day return rule at Dawn.
-  - Strictly finite pickup tracking (`CollectedSitePickups`) prevents loot duplication across repeated visits; resets cleanly on match restart.
-- **Timed NPC Scavenging Expeditions (`src/shared/ExpeditionLogic.luau`)**:
-  - Living idle NPCs can be dispatched for `2E` (`20s` standard / `4s` FastMode) to scavenge from a finite server loot pool (`14` items/match).
-  - `Scavenger` profession grants `+1` bonus loot draw (`2 -> 3` items). Deposits real items into accessible shelter containers and returns any overflow back to the pool (strict item conservation).
-- **Basic Barter Trading (`src/shared/TradeLogic.luau`)**:
-  - Gives Luxury items (`chocolate_bar`, `coffee_tin`, `candy_pack`) concrete gameplay utility through `5` finite barter offers (`Food`, `Water`, `Seeds`, `Wood`, `Metal`).
-  - Validates accessible unreserved payment items, destination container capacity, and finite remaining stock to prevent infinite loops or item loss.
-- **Cooperative Permissions & Functional HUD (`GameManager.server.luau`, `HUDController.client.luau`)**:
-  - `sanitizeContributorIds` prevents clients from spending another human player's Energy while letting ordinary players collect supplies, manage storage, ration, harvest/collect production, undertake expeditions, trade, and contribute their own or eligible NPC labor.
-  - Added `[T] Expeditions & Barter` drawer exposing Auto-Ration toggle, 3-Day/7-Day mode selector, Home vs Expedition Energy, Depart/Return controls, NPC scavenging dispatch/timers, and Barter Trader offers.
+## Confirmed fixes & implemented systems (0.7.0)
+1. **Disconnect/Rejoin Inventory Preservation (`src/server/GameManager.server.luau`)**:
+   - Removed `InventoryLogic.RemovePlayer` from `onPlayerRemoving` so a disconnected player's backpack entries stay preserved alongside their `SurvivorRegistry` record for the duration of the match (cleared only on `InventoryLogic.Reset`), preventing both item loss and duplicate re-collection.
+   - Rejoining players who were on an expedition are restored directly to `ExpeditionSpawns` rather than overwritten back to `living_room`; host succession prioritizes living connected players.
+2. **Atomic Barter Payment Commit Order (`src/shared/TradeLogic.luau`, `src/shared/InventoryLogic.luau`)**:
+   - Added `InventoryLogic.CanContainerFitItem` dry-run validation. `TradeLogic.ExecuteTrade` now pre-validates destination capacity, commits the Luxury payment **first**, and inserts traded goods afterward (with deterministic refund rollback if insertion unexpectedly fails) — a failed payment commit can never leave free goods in storage.
+3. **Expedition & Disconnected Survivor Rationing (`src/shared/SurvivorRegistry.luau`, `src/server/GameManager.server.luau`)**:
+   - `allocateRationToSurvivor` rejects rationing disconnected survivors and rejects feeding/hydrating away-on-expedition survivors from Shelter containers (humans on expeditions can still consume from their own backpack).
+   - `SurvivorRegistry.RunAutoRation` only rations living survivors physically present at the shelter (`IsPresent and Team == "Home"`) and reports skipped away/offline survivors cleanly.
+4. **Seeded Weighted NPC Expedition Selection (`src/shared/ExpeditionLogic.luau`)**:
+   - Replaced first-entry-first draws with a deterministic seeded LCG weighted by remaining item quantities in `RemainingNpcLootPool` (strictly finite, never generates extra items).
+5. **Expedition Attendance, Cleanup & Overdue HP Penalty (`src/shared/ExpeditionLogic.luau`, `src/server/GameManager.server.luau`)**:
+   - Added `ExpeditionLogic.CleanupDeadNpcRuns` after daily boundary resolution.
+   - Documented forced return with `-25 HP` as a provisional Sandbox rule and clamped it via `math.min(Health, math.max(10, Health - 25))` so it can never accidentally heal an already-injured survivor (`<10 HP`).
+6. **Functional Physical Stamina (`src/shared/Config.luau`, `src/shared/SurvivalLogic.luau`, `src/server/GameManager.server.luau`, `src/client/HUDController.client.luau`)**:
+   - Added `Config.Stamina` (`WalkSpeed = 16`, `SprintSpeed = 23`, `SprintDrainPerSecond = 18`, `RecoveryPerSecond = 12`, `ExhaustionRecoveryThreshold = 20`) and pure `SurvivalLogic.StepStamina`.
+   - Hold `LeftShift` while moving to sprint; exhausting stamina to `0` locks sprinting until recovering to `>= 20`; dehydration's `-40%` `MaxStamina` (`60`) directly caps sprint endurance while remaining 100% independent of daily labor `Energy`.
+7. **Economy Balance, Pacing & Usability (`simulations/survival_economy.py`, `docs/ECONOMY.md`, `Config.luau`, `WorldBuilder.luau`, `HUDController.client.luau`)**:
+   - Extended `survival_economy.py` with Section 8 (Solo, 2H, 3H, 4H across 6 strategies). Tuned finite `Expedition_AbandonedSuburb` (`+1 emergency_ration`, `+1 water_gallon`) and finite `NpcLootPool` (`+2 emergency_ration`, `+2 water_gallon`, `+2 seed_packet`) so 3–4 human co-op has viable 7-day paths without free daily supplies.
+   - Defaulted `Config.Sandbox.DefaultEpisodeMode = "SevenDay"` (`ThreeDay` toggleable), shortened calm `SandboxNightDuration` to `12s` (`4s` FastMode), and upgraded HUD objective hints with live Food/Water shortage warnings, sprint/exhaustion status, and `"SURVIVED ALL X DAYS"` victory modal.
 
 ## Verification & test results
-- **Economy simulation (Python 3)**: `python3 simulations/survival_economy.py` executed cleanly against live `src/` constants (verified `7F / 7W / 2 seed_packet` Supermarket baseline and viable 3-day & 7-day recovery paths).
-- **Automated Luau tests (Lune 0.11.2)**: `lune run tests/run_tests.luau` — **23 passed, 0 failed** (covers natural 3-day & 7-day progression, Sandbox no-threat nights, Auto-Rationing without double-charge or reserved-stock consumption, attendance guard, Energy preservation across teams, finite physical loot, timed NPC Scavenger runs, finite Luxury barter trading, plus all 0.1.0–0.5.0 regressions).
+- **Economy simulation (Python 3)**: `python3 simulations/survival_economy.py` executed cleanly against live `src/` constants.
+- **Automated Luau tests (Lune 0.11.2)**: `lune run tests/run_tests.luau` — **25 passed, 0 failed** (covers functional Stamina sprint/exhaustion/dehydration cap, auto-ration skipping away/offline survivors, overdue HP penalty never healing injured humans, atomic trade payment commit, seeded weighted NPC loot, plus all 0.1.0–0.6.0 regressions).
 - **Luau syntax compilation**: **14/14 `.luau` files compiled cleanly**.
-- **Rojo build (Rojo 7.7.1)**: `rojo build default.project.json -o build/survival-sandbox.rbxl` — **succeeded (`128,007` bytes)**.
-- **Live Roblox Studio natural 3-day survival playthrough (via MCP on `build/survival-sandbox.rbxl`)**:
-  - Zero game script errors in console (caught and fixed two real Roblox API issues during initial boot: `addBillboard` -> `addLabel` and `KeyboardCode` -> `KeyboardKeyCode`).
-  - Executed a connected, natural 3-day playthrough using shortened FastMode timers **without `AdvanceDevDay` or manual item grants**:
-    1. Collected Supermarket supplies via real `ProximityPrompt`s (`canned_beans` x2, `emergency_ration` x1, `water_bottle` x2, `water_gallon` x1, `wood_planks` x1, `metal_scrap` x1, `toolbox` x1, `chocolate_bar` x1).
-    2. Arrived at Shelter Day 1 (`Sandbox=true`), deposited supplies into proximity-validated containers, enabled `Auto-Ration`.
-    3. Built `water_collection_area` Lv1 using Companion NPC labor.
-    4. Departed physically to `Abandoned Suburban Property`, scavenged `wood_planks`, `nails_box`, `seed_packet`, `canned_beans`, `water_bottle` via real `ProximityPrompt`s, returned to Shelter, and deposited them.
-    5. Executed Luxury barter trade (`barter_choc_food`: `Food: 5 -> 7`).
-    6. Progressed **naturally** through Sunset -> Night 1 (`noThreat=true`) -> **Natural Dawn Day 2** (`waterStored=2`, `homeE=8`).
-    7. Collected produced water, constructed `garden_area` Lv1 using expedition materials, and dispatched Companion NPC on a timed scavenging run (`npcPool: 14 -> 12`, loot stored).
-    8. Progressed **naturally** through Night 2 -> Dawn Day 3 -> Night 3 -> **Legitimate 3-Day Victory** (`"Dawn breaks! You survived all 3 days in the shelter."`) with `Food: 3`, `Water: 1`, `Tools: 1`, `Materials: 1` remaining.
-  - Captured live screenshot of the Victory modal & updated HUD.
-- **Live 2-client Studio Local Server test**: **Not executed** (Roblox Studio MCP supports single-client Play mode only; multi-client concurrency, host authority, and cross-human Energy protection are verified in automated logic/server validation).
+- **Rojo build (Rojo 7.7.1)**: `rojo build default.project.json -o build/survival-integration.rbxl` — **succeeded (`131,428` bytes)**.
+- **Live Roblox Studio Natural 7-Day Survival Sandbox Playthrough (via MCP on `build/survival-integration.rbxl`)**:
+  - Zero game script errors in console.
+  - Executed a **100% natural 7-day playthrough** using shortened FastMode timers **WITHOUT `AdvanceDevDay`, artificial item grants, free Energy, debug room unlocks, or forced victory**:
+    - Day 0: Collected real Supermarket `ProximityPrompt` pickups (`canned_beans` x2, `emergency_ration` x1, `water_bottle` x2, `water_gallon` x1, `wood_planks` x1, `metal_scrap` x1, `toolbox` x1, `chocolate_bar` x1).
+    - Day 1: Deposited into proximity-validated containers, enabled `Auto-Ration`, constructed **Water Collector Lv1**, ran **Physical Expedition #1** to Abandoned Suburb (`3 wood`, `1 metal`, `1 nails`, `2 seeds`, `1 er`, `1 wg`), executed **Barter Trade** (`barter_choc_food`).
+    - Natural Dawn Day 2: Constructed **Garden Lv1**, planted plot (`1 seed + 1W + 1E`), dispatched Companion NPC on **Timed NPC Scavenging Run** (`npcPool: 20 -> 18`, seeded weighted draw).
+    - Natural Dawn Day 3: Unlocked **Dining Room (`blocked_room`)** using scavenged materials.
+    - Natural Dawn Day 4: **Harvested Garden** (`fresh_vegetables`), **Recruited Sam [Carpenter]** (`Home Energy: 12/12 E` across 3 survivors), ran **Physical Expedition #2**.
+    - Natural Dawn Days 5 -> 6 -> 7 -> **Legitimate 7-Day Victory** (`"SURVIVED ALL 7 DAYS"`, `Food: 0`, `Water: 2` remaining, all 3 survivors at `100/100` HP).
+  - **Legitimate Defeat Verification**: Cleanly restarted match, skipped collecting/rationing, let Day 1 and Day 2 pass naturally -> **Legitimate Defeat** on Day 2 (`"All human survivors perished from lack of food or water."`).
+- **Live 2-client Studio Local Server test**: **Not executed** — Roblox Studio MCP supports single-client Play mode only. See manual multi-client test procedure below.
 
-## Remaining limitations & blockers
-- Live 2-client Roblox Studio Local Server playtest (multiplayer co-op expedition + shelter teamwork + cross-human Energy permission checks) should be run manually by the owner in `0.7.0` or before merging.
-- 4-player 7-day balance remains tight (`-5F/-2W` before extra NPC/barter runs) and is scheduled for full tuning in `0.7.0 Survival Integration & Balance`.
-- Graybox expedition site, 3-floor shelter, and functional HUD panels are temporary placeholders awaiting Claude/Astra art & UI/UX integration.
+## Manual 2-Client Roblox Studio Playtest Procedure (For Owner)
+1. Open `build/survival-integration.rbxl` (or sync via `rojo serve`) in Roblox Studio.
+2. Go to **Test -> Local Server -> 2 Players** and click **Start**.
+3. Verify **Day 0**: Both players spawn in Supermarket, hold `LeftShift` to sprint (stamina drains/recovers), race for the same pickup (only 1 succeeds), and wait for Day 1.
+4. Verify **Multiplayer Composition**: Shelter starts with **0 companion NPCs** (`Home Energy: 8 / 8 E`).
+5. Verify **Co-op Permissions**: Player 2 (non-host) can deposit/withdraw, ration, depart on physical expedition to Abandoned Suburb, and contribute their own Energy to a project started by Player 1 (host), but cannot start/cancel structural projects or spend Player 1's Energy.
+6. Verify **Host Disconnect & Rejoin**: Close Player 1's client -> verify host authority transfers to Player 2 -> reconnect or verify remaining state stays consistent with zero duplicated or lost items.
+
+## Remaining limitations & readiness
+- Live 2-client Studio Local Server verification must be executed manually by the owner (MCP single-client limitation).
+- **Ready for Visual Integration (Claude/Astra) and Phase II Psychological Horror (`0.8.x`)**: All Phase I survival mechanics, stable IDs (`RoomId`, `ContainerId`, `ItemId`, `AssetKey`, `SurvivorId`), 7-day loop, physical Stamina, expeditions, trading, and Sandbox/Horror toggle (`SupernaturalThreatsEnabled`) are consolidated and verified.
 
 ## Next step
-Owner reviews and approves PR #1–#6 (`0.1.0` through `0.6.0`), optionally runs a 2-client Studio Local Server playtest, and approves merging before starting **0.7.0 — Survival Integration & Balance**.
+Owner reviews PR #1–#7 (`0.1.0` through `0.7.0`), runs the manual 2-client Studio Local Server playtest, and approves merging before beginning **Phase II (`0.8.x` — Psychological Horror & Entities)** and Claude/Astra visual integration.

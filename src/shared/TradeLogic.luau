@@ -67,19 +67,13 @@ local function findDestinationContainer(
 
 	for _, cid in ipairs(candidates) do
 		if invState.Containers[cid] and accessFilter(cid) then
-			-- Dry-run capacity check using container slots/categories
-			local container = invState.Containers[cid]
-			local catAllowed = true
-			if container.AllowedCategories then
-				catAllowed = false
-				for _, allowed in ipairs(container.AllowedCategories) do
-					if allowed == def.Category then
-						catAllowed = true
-						break
-					end
+			if invLogic.CanContainerFitItem then
+				local fits = invLogic.CanContainerFitItem(invState, cid, itemId, quantity, catalog)
+				if fits then
+					return cid
 				end
-			end
-			if catAllowed then
+			else
+				local container = invState.Containers[cid]
 				local used = invLogic.GetContainerUsedSlots(invState, cid, catalog)
 				local neededSlots = math.ceil(quantity / math.max(1, def.StackLimit)) * (def.SlotCost or 1)
 				if used + neededSlots <= container.Capacity then
@@ -128,18 +122,22 @@ function TradeLogic.ExecuteTrade(
 		return false, "Trade requires accessible unreserved item: " .. resMsg
 	end
 
-	-- 3. Insert traded goods first; if that fails for any reason, release reservation cleanly!
-	local addOk, addMsg = invLogic.AddItemToContainer(invState, destCid, offer.ReceiveItemId, offer.ReceiveQuantity, catalog)
-	if not addOk then
-		invLogic.ReleaseReservation(invState, resId)
-		return false, "Trade cancelled (storage full): " .. addMsg
-	end
-
-	-- 4. Commit payment reservation & decrement finite trader stock
+	-- 3. Commit payment FIRST so a failed payment commit can NEVER leave free goods in storage!
 	local comOk, comMsg = invLogic.CommitReservation(invState, resId, catalog, accessFilter)
 	if not comOk then
 		invLogic.ReleaseReservation(invState, resId)
 		return false, "Trade commit failed: " .. comMsg
+	end
+
+	-- 4. Insert traded goods into pre-validated destination container; refund payment if insertion fails unexpectedly
+	local addOk, addMsg = invLogic.AddItemToContainer(invState, destCid, offer.ReceiveItemId, offer.ReceiveQuantity, catalog)
+	if not addOk then
+		-- Deterministic rollback: refund payment into any accessible container
+		local refundCid = findDestinationContainer(invLogic, invState, offer.GiveItemId, offer.GiveQuantity, catalog, accessFilter)
+		if refundCid then
+			invLogic.AddItemToContainer(invState, refundCid, offer.GiveItemId, offer.GiveQuantity, catalog)
+		end
+		return false, "Trade cancelled (storage full): " .. addMsg
 	end
 
 	state.RemainingStock[offerId] = stockLeft - 1

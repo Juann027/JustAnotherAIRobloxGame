@@ -574,6 +574,32 @@ function InventoryLogic.TransferBackpackToContainer(
 	return true, string.format("Deposited %s x%d into %s", displayName, quantity, container.DisplayName)
 end
 
+-- Dry-run capacity check using the exact same stacking & category rules as AddItemToContainer
+function InventoryLogic.CanContainerFitItem(
+	state: InventoryState,
+	containerId: string,
+	itemId: string,
+	quantity: number,
+	catalog: ItemCatalogLike
+): (boolean, string)
+	if not isPositiveInteger(quantity) then
+		return false, "Quantity must be a positive whole number"
+	end
+	local container = state.Containers[containerId]
+	if not container then
+		return false, "Container not found"
+	end
+	return canFitInto(
+		container.Entries,
+		container.Capacity,
+		container.AllowedCategories,
+		itemId,
+		quantity,
+		nil,
+		catalog
+	)
+end
+
 -- Server-only validated insertion of newly produced items (Garden / Water Collector) into a container
 function InventoryLogic.AddItemToContainer(
 	state: InventoryState,

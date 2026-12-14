@@ -9,7 +9,7 @@
 
 local Config = {}
 
-Config.Version = "0.6.0"
+Config.Version = "0.7.0"
 
 -- Inventory
 Config.BackpackCapacity = 8
@@ -663,6 +663,15 @@ Config.Survival = {
 	WaterStaminaRestoreAmount = 30,
 }
 
+-- Version 0.7.0: Functional Physical Stamina (completely independent of daily labor Energy)
+Config.Stamina = {
+	WalkSpeed = 16,
+	SprintSpeed = 23,
+	SprintDrainPerSecond = 18,
+	RecoveryPerSecond = 12,
+	ExhaustionRecoveryThreshold = 20,
+}
+
 Config.Phases = {
 	DayZero = "DayZero",
 	Day = "Day",
@@ -679,24 +688,24 @@ Config.PhaseDurations = {
 }
 
 Config.DevPhaseDurations = {
-	DayZero = 25,
-	Day = 30,
-	Sunset = 15,
-	Night = 35,
+	DayZero = 20,
+	Day = 24,
+	Sunset = 10,
+	Night = 30,
 }
 
 Config.DefaultDevFastMode = false
 
--- Version 0.6.0: Survival Sandbox Mode & Multi-Day Episode Configuration
+-- Version 0.6.0 / 0.7.0: Survival Sandbox Mode & Multi-Day Episode Configuration
 Config.Sandbox = {
 	SupernaturalThreatsEnabled = false, -- Disabled by default during Phase I (Survival Sandbox)
-	DefaultEpisodeMode = "ThreeDay", -- "ThreeDay" (3 days) or "SevenDay" (7 days)
+	DefaultEpisodeMode = "SevenDay", -- "ThreeDay" (3 days) or "SevenDay" (7 days)
 	EpisodeModes = {
 		ThreeDay = 3,
 		SevenDay = 7,
 	},
-	SandboxNightDuration = 16, -- Calm, short night while supernatural threats are disabled
-	DevSandboxNightDuration = 5,
+	SandboxNightDuration = 12, -- Calm, short night while supernatural threats are disabled
+	DevSandboxNightDuration = 4,
 	AutoRationDefault = false, -- Optional automatic rationing before Dusk resolution
 }
 
@@ -714,8 +723,10 @@ Config.Expedition = {
 	NpcLootPool = {
 		{ ItemId = "canned_beans", Quantity = 2 },
 		{ ItemId = "canned_soup", Quantity = 2 },
+		{ ItemId = "emergency_ration", Quantity = 2 },
 		{ ItemId = "water_bottle", Quantity = 4 },
-		{ ItemId = "seed_packet", Quantity = 2 },
+		{ ItemId = "water_gallon", Quantity = 2 },
+		{ ItemId = "seed_packet", Quantity = 4 },
 		{ ItemId = "wood_planks", Quantity = 2 },
 		{ ItemId = "metal_scrap", Quantity = 2 },
 	},

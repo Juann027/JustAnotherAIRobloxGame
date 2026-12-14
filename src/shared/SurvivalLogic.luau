@@ -28,6 +28,7 @@ export type SurvivorState = {
 	MaxHealth: number,
 	Stamina: number,
 	MaxStamina: number,
+	IsExhausted: boolean,
 	FoodConsumedToday: number,
 	WaterConsumedToday: number,
 	ConsecutiveMissedFoodDays: number,
@@ -42,6 +43,7 @@ function SurvivalLogic.NewSurvivor(cfg: SurvivalConfig): SurvivorState
 		MaxHealth = cfg.BaseMaxHealth,
 		Stamina = cfg.BaseMaxStamina,
 		MaxStamina = cfg.BaseMaxStamina,
+		IsExhausted = false,
 		FoodConsumedToday = 0,
 		WaterConsumedToday = 0,
 		ConsecutiveMissedFoodDays = 0,
@@ -56,12 +58,44 @@ function SurvivalLogic.ResetSurvivor(survivor: SurvivorState, cfg: SurvivalConfi
 	survivor.MaxHealth = cfg.BaseMaxHealth
 	survivor.Stamina = cfg.BaseMaxStamina
 	survivor.MaxStamina = cfg.BaseMaxStamina
+	survivor.IsExhausted = false
 	survivor.FoodConsumedToday = 0
 	survivor.WaterConsumedToday = 0
 	survivor.ConsecutiveMissedFoodDays = 0
 	survivor.ConsecutiveMissedWaterDays = 0
 	survivor.IsAlive = true
 	survivor.DeathReason = nil
+end
+
+-- Physical sprint stamina step (independent of daily labor Energy; dehydration caps MaxStamina)
+function SurvivalLogic.StepStamina(
+	survivor: SurvivorState,
+	dt: number,
+	wantsSprint: boolean,
+	staminaCfg: { SprintDrainPerSecond: number, RecoveryPerSecond: number, ExhaustionRecoveryThreshold: number }
+): boolean
+	if not survivor.IsAlive then
+		survivor.Stamina = 0
+		survivor.IsExhausted = true
+		return false
+	end
+	survivor.Stamina = math.min(survivor.Stamina, survivor.MaxStamina)
+
+	if wantsSprint and not survivor.IsExhausted and survivor.Stamina > 0 then
+		survivor.Stamina = math.max(0, survivor.Stamina - staminaCfg.SprintDrainPerSecond * dt)
+		if survivor.Stamina <= 0 then
+			survivor.IsExhausted = true
+			return false
+		end
+		return true
+	end
+
+	survivor.Stamina = math.min(survivor.MaxStamina, survivor.Stamina + staminaCfg.RecoveryPerSecond * dt)
+	local threshold = math.min(survivor.MaxStamina, staminaCfg.ExhaustionRecoveryThreshold)
+	if survivor.IsExhausted and survivor.Stamina >= threshold then
+		survivor.IsExhausted = false
+	end
+	return false
 end
 
 function SurvivalLogic.ConsumeFood(survivor: SurvivorState, cfg: SurvivalConfig): (boolean, string)

@@ -1276,11 +1276,13 @@ local EXPEDITION_LOOT_PLAN = {
 	{ ItemId = "canned_soup", Offset = Vector3.new(-10, 2.2, -2) },
 	{ ItemId = "canned_soup", Offset = Vector3.new(-8, 2.2, -2) },
 	{ ItemId = "emergency_ration", Offset = Vector3.new(-6, 2.2, -6) },
+	{ ItemId = "emergency_ration", Offset = Vector3.new(-4, 2.2, -6) },
 	{ ItemId = "water_bottle", Offset = Vector3.new(-12, 2.2, 4) },
 	{ ItemId = "water_bottle", Offset = Vector3.new(-10, 2.2, 4) },
 	{ ItemId = "water_bottle", Offset = Vector3.new(-8, 2.2, 4) },
 	{ ItemId = "water_bottle", Offset = Vector3.new(-6, 2.2, 4) },
 	{ ItemId = "water_gallon", Offset = Vector3.new(-12, 2.2, 8) },
+	{ ItemId = "water_gallon", Offset = Vector3.new(-10, 2.2, 8) },
 	{ ItemId = "chocolate_bar", Offset = Vector3.new(-4, 2.2, 8) },
 	{ ItemId = "coffee_tin", Offset = Vector3.new(-2, 2.2, 8) },
 	-- Detached garage & yard (Materials, Seeds, Tool)
