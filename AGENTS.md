@@ -9,6 +9,7 @@ This repository is the source of truth for an original Roblox cooperative surviv
 - Inspect actual repository and Studio state; never assume a feature exists.
 
 ## Project Skills Router (Read Only What Matches Your Task)
+- **Survival Dossier UI, input focus, motion and visual QA**: `.agents/skills/survival-ui/SKILL.md`
 - **Milestone planning, dependencies & scope**: `.agents/skills/game-pipeline/SKILL.md`
 - **Economy math, consumption, sinks & balance simulation**: `.agents/skills/survival-economy/SKILL.md`
 - **Luau/Rojo architecture, server authority & remotes**: `.agents/skills/roblox-systems/SKILL.md`
