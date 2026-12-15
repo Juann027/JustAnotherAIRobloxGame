@@ -18,7 +18,7 @@ description: Food/water consumption rules, resource acquisition and sinks, NPC u
 - **No Artificial Refills**: Never add free daily supply replenishment to mask missing production/expedition systems.
 
 ## Simulation Methodology
-- Run `python simulations/survival_economy.py` before locking upgrade costs, storage capacities, or group-size balance.
-- Read actual constants from `src/shared/Config.luau`, `ItemCatalog.luau`, and `WorldBuilder.luau` (or explicitly document exact correspondence).
+- Run `python3 simulations/survival_economy.py` (needs `lune` on PATH or `LUNE=<path>`) before locking upgrade costs, storage capacities, or group-size balance.
+- The simulator reads data only through `simulations/export_economy_data.luau`, which requires the real modules (`Config`, `ItemCatalog`, `LootTables`, map LootSlots). Never parse source text with regex. Missing or unknown loot must fail (exit code 2), not read as zero. Put new expedition loot in `src/shared/LootTables.luau`.
 - Clearly separate deterministic math from player-behavior assumptions and hypothetical future systems (0.4.0–0.6.0).
 - Record findings and provisional vs validated values in `docs/ECONOMY.md`.

@@ -7,6 +7,7 @@ description: Verification standards distinguishing automated Lune logic tests, R
 
 ## Verification Layers (Report Each Separately)
 1. **Automated Luau Logic Tests (`lune run tests/run_tests.luau`)**: Exercise core state machines, conservation laws, failure atomicity, edge cases, and simulated 2-player concurrency. Avoid trivial/repetitive assertions.
+   - Also run `python3 simulations/survival_economy.py` when economy data changes, and rebuild the map (`lune run tools/build_map.luau`) to confirm `map/AuthoredMap.rbxm` is unchanged unless the map was meant to change.
 2. **Syntax & Build Check**: Compile-check all `.luau` files via `lune` (`luau.compile`) and run `rojo build default.project.json -o build/<milestone>.rbxl`.
 3. **Live Roblox Studio Playtest (MCP)**:
    - Do not stop at "game started without errors".

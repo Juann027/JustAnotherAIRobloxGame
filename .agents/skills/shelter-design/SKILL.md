@@ -15,7 +15,7 @@ description: Server-authoritative shelter model, orthogonal room states, contain
 Never collapse independent room properties into one mutually exclusive enum. Track separately:
 - **Unlock State**: `Locked` vs `Unlocked` (e.g., `blocked_room` starts `Locked`).
 - **Structural Condition**: `Intact` | `Damaged` | `Unusable` (a room can be Unlocked + Damaged).
-- **Exposure / Safety**: Derived directly from associated windows (`Open` or `Closed` uncovered = exposed at night; `Covered` = safe). One authoritative source shared with `MatchStateLogic`.
+- **Exposure / Safety**: Derived only through `WindowProtection.Evaluate` from `MatchState.Windows` (OpenState, LockState, Condition) and the `window_barricade` defense. Only a barricade (level 1+, not Unusable) is night-safe; a lock prevents opening but is not protection. Barricades are built and removed as construction, never toggled. See `docs/knowledge/incidents/INC-2026-12-15-10-window-state-machine.md`.
 - **Functional Availability**: Derived from `Unlocked` AND `Condition ~= "Unusable"` (and room-specific safety rules).
 
 ## Room Functions & Centralized Storage (Updated 0.7.1)

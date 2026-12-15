@@ -7,6 +7,7 @@ This repository is the source of truth for an original Roblox cooperative surviv
 - `docs/ROADMAP.md` — dependency-ordered milestone scope and acceptance gates.
 - `docs/STATUS.md` — current implementation status, handoff and blockers.
 - Inspect actual repository and Studio state; never assume a feature exists.
+- `docs/knowledge/HOME.md` — known incidents, lessons and owner decisions per system. Before changing a system, open HOME.md, read only the incidents and lessons listed for that system, and check pending decisions (`docs/knowledge/decisions/`). When you find or fix a regression, add or update an incident from `docs/knowledge/templates/`. It is a learning record: name a commit, not an agent, unless Git authorship shows who wrote it.
 
 ## Project Skills Router (Read Only What Matches Your Task)
 - **Survival Dossier UI, input focus, motion and visual QA**: `.agents/skills/survival-ui/SKILL.md`

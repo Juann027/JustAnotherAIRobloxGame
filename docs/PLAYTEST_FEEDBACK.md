@@ -96,3 +96,16 @@ The following items were raised as possibilities during playtesting and are **pr
 ### Traversal (computed from measured speeds)
 - Supermarket spawn → stockroom (~140 studs): ~10 s walking, ~7.4 s sprinting. A 60 s run allows roughly two deep trips, which forces choices between front (food/water) and back (materials/tools).
 - House: front door → back door ~50 studs (3.6 s walk). Ground ↔ upper / ground ↔ basement stairs: ~2 s each.
+
+---
+
+## 8. Owner Playtest of 0.7.3 → Findings Addressed in 0.7.3.1 (Technical Stabilization)
+
+| # | Finding (owner) | Priority | 0.7.3.1 response | Evidence |
+|---|---|---|---|---|
+| 1 | Left and right mouse clicks triggered world interactions | High | The server no longer listens to native `ProximityPrompt.Triggered`; E/F fire a validated `RequestWorldInteraction`. LMB is for UI, RMB for the camera; the golden focus outline stays. Cause (native prompt activation) is suspected, not confirmed. | Static guards in Lune. Awaiting Studio. |
+| 2 | Window E cycled Open → Closed → Covered | High | E only opens or closes. Covered is removed. | Lune J1–J4. Awaiting Studio for visuals. |
+| 3 | Free wooden cover gave the same protection as a paid barricade | High | Protection comes only from the `window_barricade` construction project, with its real cost; removal is a separate host action. | Lune. Awaiting Studio. |
+| 4 | Locked windows still allowed opening | High | Locked windows refuse E; F locks (closing first) or unlocks after a server-timed action. | Lune. Awaiting Studio. |
+
+Details: [knowledge base incidents 09 and 10](knowledge/incidents/INC-2026-12-15-09-mouse-world-interaction.md).

@@ -1,6 +1,39 @@
 # Status and handoff
 
-## Current milestone — 0.7.3 Survival Dossier
+## Current milestone — 0.7.3.1 Technical Stabilization
+
+Branch `fix/0.7.3.1-technical-stabilization`, stacked on PR #10 (`phase/0.7.3-ui-experience`, `496d05c`). Owner-authorized fixes only. No 0.7.4 work, no new gameplay systems, no merge, no publish. Incidents, lessons and decisions: [docs/knowledge/HOME.md](knowledge/HOME.md).
+
+### Cloud verification (no Studio)
+- Lune: 39 passed, 0 failed (30 earlier + 9 for 0.7.3.1).
+- luau-compile: every tracked `.luau` plus the new modules, 0 failures.
+- `rojo build default.project.json`: built.
+- `lune run tools/build_map.luau`: `map/AuthoredMap.rbxm` byte-identical to `496d05c`.
+- `python3 simulations/survival_economy.py`: runs from the game modules; an empty data file exits with code 2. Results in [ECONOMY.md](ECONOMY.md).
+
+### Status by category
+**Fixed and verified (automated):** C3 simulator, C4 dawn overdue only, C6 lock lifecycle, C8 obsolete containers, J1–J4 window logic, S1 ration failures reported, S3/S4 composition counts Day-0 humans.
+
+**Fixed, awaiting Studio:** M1 mouse clicks (cause still suspected), window geometry/collision/labels, C1 base storage only at home, C2 physical travel, C5 drop floor detection, C7 permissions with two clients, Day-0 disconnect and rejoin.
+
+**Confirmed, not fixed:** 14 room door ids can receive door reinforcement without a physical door; `Config.Version` reads 0.7.1. See [registration checklist](knowledge/audit-log/2026-12-15-door-window-registration.md).
+
+**Suspected:** S2 partial items in barter (not reproducible with current offers; guarded by a test).
+
+**Awaiting owner decisions:** [D-003](knowledge/decisions/D-003-pending-owner-decisions.md) (barricade removal refund, damaged barricades, lock vs night safety, composition, late joiners, permission split). The disconnected-survivor ration policy is unchanged.
+
+### Studio acceptance (manual)
+1. LMB and RMB near a door, window, pickup and container: nothing happens in the world. E and F work; gamepad X/Y and touch buttons work; the golden outline follows the target.
+2. Window: E opens/closes; F locks (closes first) and unlocks after about 1.2 s; E on a locked or barricaded window is refused.
+3. Build a window barricade in the Dossier: materials consumed, planks and collision appear, window closes. Remove it as host: planks go, no refund. Non-host removal is refused.
+4. Base storage, production, trade and construction refused off the property and during an expedition; allowed on every floor.
+5. Departure only at the gate; return only at the return point; the Dossier shows directions.
+6. Drop items on the upper floor and in the basement: they land on that floor. Drop where there is no floor: refused, item kept.
+7. Two clients on one door: only one lock action at a time; leaving cancels it.
+8. Two clients, one overdue at dawn: only that player is moved and unloaded.
+9. Non-host cannot assign NPCs, send NPC expeditions or spend another player's Energy.
+
+## Previous milestone — 0.7.3 Survival Dossier
 
 Branch `phase/0.7.3-ui-experience` stacks on PR #9 at `9bd280d`. Client-only changes preserve the authored map, remotes, seven-day balance and 14/19 movement. No publish or merge.
 
