@@ -1,0 +1,77 @@
+# Owner Playtest Feedback & Design Decisions (0.7.1)
+
+Recorded permanently from the project owner's personal playtest of the 0.7.0 seven-day Survival Sandbox. Future agents (Gemini, Claude, Astra) must preserve these requirements and respect the distinction between **approved 0.7.1 gameplay foundations**, **deferred visual/UX work**, and **unapproved proposals under consideration**.
+
+---
+
+## 1. High Priority Requirements
+
+| Requirement | Owner | Status in 0.7.1 |
+|---|---|---|
+| Substantially cleaner, more animated and immersive UI | Claude / Astra | Deferred (0.7.1 reduces clutter & hides dev panel by default) |
+| Replace default Roblox `ProximityPrompt` presentation | Gemini (hooks) + Claude/Astra (visuals) | Foundation implemented (`Style = Custom`, standardized attributes, minimal client fallback) |
+| Immediate ordinary interactions instead of holding buttons | Gemini | Implemented (`HoldDuration = 0` on ordinary interactions) |
+| Better visibility and identification of interactable objects | Gemini (hooks) + Claude/Astra (visuals) | Foundation implemented (selection `Highlight` + interaction metadata; oversized floating labels removed) |
+| Mandatory dawn ration distribution interface controlled by the host | Gemini (logic + functional UI) + Claude/Astra (polish) | Implemented (`DawnRation` phase, host draft/suggest/confirm, live viewer mode, timeout fallback) |
+| Food and water consumption triggered by daily ration distribution rather than ordinary inventory consumption | Gemini | Implemented (manual Eat/Drink HUD & backpack consumption bypass removed) |
+| Each standard food or water item supplies two individual survivor portions | Gemini | Implemented (`canned_beans`, `canned_soup`, `water_bottle` = 2 portions; unused portions preserved) |
+| Shelter upgrades accessed through a dedicated room-selection camera and interface | Gemini (data/bounds hooks) + Claude/Astra (camera/UI) | Foundation implemented (stable `FloorId`, `RoomId`, world `Bounds`, `RoomZones`, `ActiveProject`, benefits) |
+| Context-specific interface animations, camera transitions and special effects | Claude / Astra | Deferred (hooks exposed) |
+| Atmospheric juicy feedback throughout the experience | Claude / Astra | Deferred |
+| Interactive door and window locking mechanisms with short minigames | Gemini (state + lifecycle hooks) + Claude/Astra (minigame UI/anims) | Foundation implemented (`DoorWindowLogic`, Open/Closed/Locked/Unlocked/Damaged/Barricaded, start/complete/cancel) |
+| Backpack inventory primarily used during expeditions and initial Day Zero collection | Gemini | Implemented (context-dependent inventory + safe Day 0 / expedition return auto-transfer with overflow preservation) |
+| Shared base inventory used during ordinary shelter management | Gemini | Implemented (single centralized `base_storage` in dedicated `storage_room`) |
+| Larger, more spacious three-floor house | Claude / Astra | Deferred (movement speeds & room IDs prepared for larger layout) |
+| Approximately 40% lower walking speed and 45% lower sprint speed | Gemini | Implemented (`WalkSpeed = 9.6`, `SprintSpeed = 12.65`, configurable; revisit on larger house) |
+| Freely accessible lawn, backyard and exterior property | Gemini (functional access) + Claude/Astra (art) | Implemented (openable exterior doors, accessible front porch/lawn/backyard/garden/water collector, Home team preserved) |
+| Small perimeter fences and damaged walls that cannot provide absolute protection from future supernatural threats | Gemini (placeholder bounds) + Claude/Astra (final art) | Implemented (low gapped perimeter fence + clear distinction between gameplay property bounds and physical defenses) |
+| Active nighttime vigilance involving windows, doors and exterior observation, rather than repeatedly opening and closing windows | Design / Phase II (`0.8.x`) | Recorded permanently; Survival Sandbox threats remain disabled in 0.7.1 |
+
+---
+
+## 2. Medium Priority Requirements
+
+| Requirement | Owner | Status in 0.7.1 |
+|---|---|---|
+| Decorative, non-enterable neighboring houses | Claude / Astra | Deferred |
+| Potential Episode I duration of 11 days | Proposal | **Under consideration — NOT approved for implementation yet** |
+| Potential unlockable Episode II with 21 days | Proposal | **Under consideration — NOT approved for implementation yet** |
+| Possible endless survival mode | Proposal | **Under consideration — NOT approved for implementation yet** |
+| One centralized shelter storage room and shared inventory | Gemini | Implemented (`storage_room` + `base_storage`) |
+| Refrigerator used as ordinary storage while electricity is unavailable | Gemini | Implemented (physical prop with `RequiresElectricity = true`, `RefrigerationActive = false`; opens centralized base storage without active refrigeration bonus) |
+
+---
+
+## 3. Low Priority Requirements
+
+| Requirement | Owner | Status in 0.7.1 |
+|---|---|---|
+| Distant city scenery | Claude / Astra | Deferred |
+| Appropriate LOD, streaming and environmental optimization | Claude / Astra / Beta (`0.12.0`) | Deferred |
+
+---
+
+## 4. Nighttime Design Correction (Permanent)
+
+- Nighttime gameplay must revolve around **ACTIVE VIGILANCE**: observing windows, inspecting doors, monitoring exterior property areas, identifying suspicious signals, and reacting to danger.
+- The game must **NOT** become a repetitive window-opening/closing simulator.
+- Future Phase II (`0.8.x`) psychological horror systems must distinguish **necessary observation** from **dangerous direct exposure** to particular entities.
+- Perimeter fences and damaged exterior walls do **not** provide supernatural-proof safety.
+- Supernatural threats remain disabled by default in Survival Sandbox mode during `0.7.1`.
+
+---
+
+## 5. Owner 3D Asset Production
+
+- The project owner has completed Blender 3D asset batches through **A06** and is currently gathering additional UI resources.
+- Agents must **NOT** recreate these assets.
+- Preserve all stable `AssetKey`, `ItemId`, `RoomId`, `FloorId`, `DoorId`, `WindowId`, and `InteractionId` values so final assets drop in without breaking logic.
+
+---
+
+## 6. Unapproved Proposals (Do Not Implement Yet)
+
+The following items were raised as possibilities during playtesting and are **proposals under consideration only** — do not implement them until explicitly approved by the owner:
+- 11-day Episode I duration.
+- Unlockable 21-day Episode II.
+- Endless survival mode.

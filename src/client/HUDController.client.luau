@@ -11,6 +11,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
+local ProximityPromptService = game:GetService("ProximityPromptService")
 
 local localPlayer = Players.LocalPlayer
 local playerGui = localPlayer:WaitForChild("PlayerGui")
@@ -18,7 +19,6 @@ local playerGui = localPlayer:WaitForChild("PlayerGui")
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local StateSyncRemote = Remotes:WaitForChild("StateSync") :: RemoteEvent
 local NotificationRemote = Remotes:WaitForChild("Notification") :: RemoteEvent
-local RequestConsumeRemote = Remotes:WaitForChild("RequestConsume") :: RemoteEvent
 local RequestRestartRemote = Remotes:WaitForChild("RequestRestart") :: RemoteEvent
 local RequestDevActionRemote = Remotes:WaitForChild("RequestDevAction") :: RemoteEvent
 local RequestInventoryActionRemote = Remotes:WaitForChild("RequestInventoryAction") :: RemoteEvent
@@ -28,7 +28,23 @@ local RequestProductionActionRemote = Remotes:WaitForChild("RequestProductionAct
 local RequestExpeditionActionRemote = Remotes:WaitForChild("RequestExpeditionAction") :: RemoteEvent
 local RequestTradeActionRemote = Remotes:WaitForChild("RequestTradeAction") :: RemoteEvent
 local RequestSprintStateRemote = Remotes:WaitForChild("RequestSprintState") :: RemoteEvent
+local RequestRationActionRemote = Remotes:WaitForChild("RequestRationAction") :: RemoteEvent
 local ContainerOpenedRemote = Remotes:WaitForChild("ContainerOpened") :: RemoteEvent
+
+-- Client presentation hooks folder for Claude/Astra custom prompts, highlights & camera transitions
+local clientHooksFolder = ReplicatedStorage:FindFirstChild("ClientHooks")
+if not clientHooksFolder then
+	clientHooksFolder = Instance.new("Folder")
+	clientHooksFolder.Name = "ClientHooks"
+	clientHooksFolder.Parent = ReplicatedStorage
+end
+local InteractionPromptHook = clientHooksFolder:FindFirstChild("InteractionPromptEvent")
+if not InteractionPromptHook then
+	local ev = Instance.new("BindableEvent")
+	ev.Name = "InteractionPromptEvent"
+	ev.Parent = clientHooksFolder
+	InteractionPromptHook = ev
+end
 
 -- Clean any existing HUD on respawn/reload
 local existingGui = playerGui:FindFirstChild("VerticalSliceHUD")
@@ -107,21 +123,19 @@ local topPanel = makePanel("PhasePanel", UDim2.fromOffset(360, 62), UDim2.new(0.
 local phaseLabel = makeLabel(topPanel, "DAY 0 — SUPERMARKET", UDim2.new(1, -16, 0, 28), UDim2.fromOffset(8, 4), 18, true, Color3.fromRGB(255, 220, 120), Enum.TextXAlignment.Center)
 local timerLabel = makeLabel(topPanel, "01:00", UDim2.new(1, -16, 0, 24), UDim2.fromOffset(8, 32), 20, true, Color3.fromRGB(245, 245, 245), Enum.TextXAlignment.Center)
 
--- 2. TOP LEFT: Survival Status & Quick Ration Buttons
-local survivalPanel = makePanel("SurvivalPanel", UDim2.fromOffset(250, 322), UDim2.fromOffset(12, 12))
+-- 2. TOP LEFT: Compact Survival Status & Drawer Toggles (manual Eat/Drink removed in 0.7.1)
+local survivalPanel = makePanel("SurvivalPanel", UDim2.fromOffset(250, 274), UDim2.fromOffset(12, 12))
 makeLabel(survivalPanel, "SURVIVOR STATUS", UDim2.new(1, -16, 0, 22), UDim2.fromOffset(8, 6), 13, true, Color3.fromRGB(175, 190, 210))
 local hpLabel = makeLabel(survivalPanel, "Health: 100 / 100", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 30), 14, true, Color3.fromRGB(120, 230, 145))
 local staminaLabel = makeLabel(survivalPanel, "Stamina: 100 / 100", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 52), 14, true, Color3.fromRGB(120, 195, 245))
 local homeEnergyLabel = makeLabel(survivalPanel, "Home Energy: 4 / 4 E", UDim2.new(1, -16, 0, 20), UDim2.fromOffset(8, 74), 13, true, Color3.fromRGB(255, 225, 125))
-local foodStatusLabel = makeLabel(survivalPanel, "Food Today: HUNGRY (0 missed)", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 96), 12, false, Color3.fromRGB(245, 210, 130))
-local waterStatusLabel = makeLabel(survivalPanel, "Water Today: THIRSTY (0 missed)", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 114), 12, false, Color3.fromRGB(145, 205, 250))
+local foodStatusLabel = makeLabel(survivalPanel, "Food: OK (0 missed)", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 96), 12, false, Color3.fromRGB(245, 210, 130))
+local waterStatusLabel = makeLabel(survivalPanel, "Water: OK (0 missed)", UDim2.new(1, -16, 0, 18), UDim2.fromOffset(8, 114), 12, false, Color3.fromRGB(145, 205, 250))
 
-local eatButton = makeButton(survivalPanel, "Eat Food (1)", UDim2.fromOffset(112, 28), UDim2.fromOffset(8, 138), Color3.fromRGB(168, 92, 58))
-local drinkButton = makeButton(survivalPanel, "Drink Water (1)", UDim2.fromOffset(112, 28), UDim2.fromOffset(130, 138), Color3.fromRGB(58, 122, 178))
-local toggleStorageBtn = makeButton(survivalPanel, "Inventory & Storage [I]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 174), Color3.fromRGB(64, 92, 124))
-local toggleShelterBtn = makeButton(survivalPanel, "Shelter & Upgrades [H]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 206), Color3.fromRGB(78, 102, 74))
-local toggleSurvivorsBtn = makeButton(survivalPanel, "Survivors & Labor [R]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 238), Color3.fromRGB(108, 86, 62))
-local toggleExpeditionBtn = makeButton(survivalPanel, "Expeditions & Barter [T]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 270), Color3.fromRGB(84, 72, 118))
+local toggleStorageBtn = makeButton(survivalPanel, "Base Inventory & Backpack [I]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 142), Color3.fromRGB(64, 92, 124))
+local toggleShelterBtn = makeButton(survivalPanel, "Shelter & Upgrades [H]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 174), Color3.fromRGB(78, 102, 74))
+local toggleSurvivorsBtn = makeButton(survivalPanel, "Survivors & Labor [R]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 206), Color3.fromRGB(108, 86, 62))
+local toggleExpeditionBtn = makeButton(survivalPanel, "Expeditions & Barter [T]", UDim2.fromOffset(234, 26), UDim2.fromOffset(8, 238), Color3.fromRGB(84, 72, 118))
 
 -- 3. TOP RIGHT: Backpack Summary & Derived Aggregate Shelter Stock
 local inventoryPanel = makePanel("InventoryPanel", UDim2.fromOffset(276, 260), UDim2.new(1, -12, 0, 12), Vector2.new(1, 0))
@@ -320,15 +334,132 @@ local toastPanel = makePanel("ToastPanel", UDim2.fromOffset(480, 34), UDim2.new(
 toastPanel.Visible = false
 local toastLabel = makeLabel(toastPanel, "", UDim2.new(1, -16, 1, -4), UDim2.fromOffset(8, 2), 13, true, Color3.fromRGB(255, 255, 255), Enum.TextXAlignment.Center)
 
--- 7. BOTTOM RIGHT: Dev Testing Strip (hidden if not server-authorized)
+-- 7. BOTTOM RIGHT: Dev Testing Strip (hidden by default in 0.7.1; toggle via [F8] if dev-authorized)
+local devPanelVisibleByToggle = false
 local devPanel = makePanel("DevTestPanel", UDim2.fromOffset(220, 144), UDim2.new(1, -12, 1, -14), Vector2.new(1, 1))
-makeLabel(devPanel, "DEV TEST CONTROLS (0.5.0)", UDim2.new(1, -12, 0, 18), UDim2.fromOffset(6, 4), 11, true, Color3.fromRGB(165, 175, 190))
+devPanel.Visible = false
+makeLabel(devPanel, "DEV CONTROLS [F8] (0.7.1)", UDim2.new(1, -12, 0, 18), UDim2.fromOffset(6, 4), 11, true, Color3.fromRGB(165, 175, 190))
 local fastModeBtn = makeButton(devPanel, "Fast Timers: OFF", UDim2.fromOffset(100, 26), UDim2.fromOffset(6, 24), Color3.fromRGB(68, 76, 94))
 local skipPhaseBtn = makeButton(devPanel, "Skip Phase", UDim2.fromOffset(100, 26), UDim2.fromOffset(112, 24), Color3.fromRGB(82, 86, 108))
-local simDayBtn = makeButton(devPanel, "Sim Dusk", UDim2.fromOffset(100, 26), UDim2.fromOffset(6, 54), Color3.fromRGB(122, 82, 58))
-local advDayBtn = makeButton(devPanel, "Next Day (Dawn)", UDim2.fromOffset(100, 26), UDim2.fromOffset(112, 54), Color3.fromRGB(58, 108, 86))
+local simDayBtn = makeButton(devPanel, "Sim Boundary", UDim2.fromOffset(100, 26), UDim2.fromOffset(6, 54), Color3.fromRGB(122, 82, 58))
+local advDayBtn = makeButton(devPanel, "Next Dawn", UDim2.fromOffset(100, 26), UDim2.fromOffset(112, 54), Color3.fromRGB(58, 108, 86))
 local devRestartBtn = makeButton(devPanel, "Restart Match", UDim2.fromOffset(206, 26), UDim2.fromOffset(6, 84), Color3.fromRGB(130, 56, 56))
-makeLabel(devPanel, "[I] Storage | [H] Shelter | [R] Labor", UDim2.new(1, -12, 0, 18), UDim2.fromOffset(6, 118), 10, false, Color3.fromRGB(155, 165, 178))
+makeLabel(devPanel, "[F8] Toggle Dev | [I/H/R/T] Panels", UDim2.new(1, -12, 0, 18), UDim2.fromOffset(6, 118), 10, false, Color3.fromRGB(155, 165, 178))
+
+-- 7B. MINIMAL CUSTOM INTERACTION PROMPT FALLBACK + OBJECT HIGHLIGHT (0.7.1 — replaces default ProximityPrompt UI)
+local promptFallbackPanel = makePanel("CustomPromptFallback", UDim2.fromOffset(320, 46), UDim2.new(0.5, 0, 1, -112), Vector2.new(0.5, 1))
+promptFallbackPanel.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+promptFallbackPanel.BackgroundTransparency = 0.1
+promptFallbackPanel.Visible = false
+local promptKeyBadge = makeLabel(promptFallbackPanel, "[E]", UDim2.fromOffset(42, 30), UDim2.fromOffset(8, 8), 15, true, Color3.fromRGB(255, 220, 120), Enum.TextXAlignment.Center)
+local promptActionLbl = makeLabel(promptFallbackPanel, "Interact", UDim2.new(1, -60, 0, 18), UDim2.fromOffset(54, 5), 13, true, Color3.fromRGB(245, 248, 252))
+local promptObjectLbl = makeLabel(promptFallbackPanel, "Object", UDim2.new(1, -60, 0, 16), UDim2.fromOffset(54, 24), 11, false, Color3.fromRGB(178, 192, 210))
+
+local activePromptHighlight = Instance.new("Highlight")
+activePromptHighlight.Name = "InteractableHighlight"
+activePromptHighlight.FillColor = Color3.fromRGB(255, 225, 140)
+activePromptHighlight.FillTransparency = 0.82
+activePromptHighlight.OutlineColor = Color3.fromRGB(255, 232, 165)
+activePromptHighlight.OutlineTransparency = 0.1
+activePromptHighlight.Enabled = false
+activePromptHighlight.Parent = screenGui
+
+local shownPrompts: { ProximityPrompt } = {}
+
+local function refreshCustomPromptFallback()
+	local topPrompt = shownPrompts[#shownPrompts]
+	if not topPrompt or not topPrompt.Parent then
+		promptFallbackPanel.Visible = false
+		activePromptHighlight.Enabled = false
+		activePromptHighlight.Adornee = nil
+		return
+	end
+	local keyName = topPrompt.KeyboardKeyCode.Name
+	promptKeyBadge.Text = "[" .. keyName .. "]"
+	promptActionLbl.Text = tostring(topPrompt:GetAttribute("ActionLabel") or topPrompt.ActionText)
+	promptObjectLbl.Text = tostring(topPrompt:GetAttribute("ObjectLabel") or topPrompt.ObjectText)
+	promptFallbackPanel.Visible = true
+
+	local adornee: Instance? = topPrompt.Parent
+	if adornee and adornee.Name == "InteractAnchor" and adornee.Parent then
+		adornee = adornee.Parent:FindFirstChild("WindowGlass") or adornee.Parent
+	end
+	if adornee and (adornee:IsA("BasePart") or adornee:IsA("Model")) then
+		activePromptHighlight.Adornee = adornee
+		activePromptHighlight.Enabled = true
+	else
+		activePromptHighlight.Enabled = false
+		activePromptHighlight.Adornee = nil
+	end
+end
+
+ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt, _inputType: Enum.ProximityPromptInputType)
+	if not table.find(shownPrompts, prompt) then
+		table.insert(shownPrompts, prompt)
+	end
+	refreshCustomPromptFallback()
+	if InteractionPromptHook and InteractionPromptHook:IsA("BindableEvent") then
+		InteractionPromptHook:Fire("Shown", {
+			Prompt = prompt,
+			InteractionId = prompt:GetAttribute("InteractionId"),
+			InteractionKind = prompt:GetAttribute("InteractionKind"),
+			ActionLabel = prompt:GetAttribute("ActionLabel") or prompt.ActionText,
+			ObjectLabel = prompt:GetAttribute("ObjectLabel") or prompt.ObjectText,
+			RequiresMinigame = prompt:GetAttribute("RequiresMinigame") == true,
+			CameraFocusTag = prompt:GetAttribute("CameraFocusTag"),
+			TargetInstance = prompt.Parent,
+		})
+	end
+end)
+
+ProximityPromptService.PromptHidden:Connect(function(prompt: ProximityPrompt)
+	local idx = table.find(shownPrompts, prompt)
+	if idx then
+		table.remove(shownPrompts, idx)
+	end
+	refreshCustomPromptFallback()
+	if InteractionPromptHook and InteractionPromptHook:IsA("BindableEvent") then
+		InteractionPromptHook:Fire("Hidden", {
+			Prompt = prompt,
+			InteractionId = prompt:GetAttribute("InteractionId"),
+		})
+	end
+end)
+
+-- 7C. MANDATORY DAWN RATION DISTRIBUTION MODAL (0.7.1 — Host controls, others view live)
+local rationModal = makePanel("DawnRationModal", UDim2.fromOffset(620, 400), UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
+rationModal.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+rationModal.BackgroundTransparency = 0.04
+rationModal.Visible = false
+
+local rationTitleLbl = makeLabel(rationModal, "DAWN RATION DISTRIBUTION — DAY 1", UDim2.new(1, -24, 0, 26), UDim2.fromOffset(12, 10), 16, true, Color3.fromRGB(255, 220, 125))
+local rationStockLbl = makeLabel(rationModal, "Available: 0 Food, 0 Water  |  Projected: 0F, 0W  |  Remaining: 0F, 0W", UDim2.new(1, -24, 0, 22), UDim2.fromOffset(12, 38), 12, true, Color3.fromRGB(170, 235, 185))
+local rationRoleLbl = makeLabel(rationModal, "Host decides today's portions.", UDim2.new(1, -24, 0, 18), UDim2.fromOffset(12, 60), 11, false, Color3.fromRGB(200, 212, 228))
+
+local rationScroll = Instance.new("ScrollingFrame")
+rationScroll.Size = UDim2.new(1, -24, 0, 252)
+rationScroll.Position = UDim2.fromOffset(12, 84)
+rationScroll.BackgroundColor3 = Color3.fromRGB(24, 28, 36)
+rationScroll.BorderSizePixel = 0
+rationScroll.ScrollBarThickness = 6
+rationScroll.CanvasSize = UDim2.fromOffset(0, 0)
+rationScroll.Parent = rationModal
+addCorner(rationScroll, 6)
+local rationListLayout = Instance.new("UIListLayout")
+rationListLayout.Padding = UDim.new(0, 6)
+rationListLayout.Parent = rationScroll
+
+local rationSuggestBtn = makeButton(rationModal, "Suggest / Distribute All", UDim2.fromOffset(220, 36), UDim2.new(0, 12, 1, -48), Color3.fromRGB(68, 96, 138))
+rationSuggestBtn.TextSize = 13
+local rationConfirmBtn = makeButton(rationModal, "Confirm Dawn Rations", UDim2.fromOffset(240, 36), UDim2.new(1, -252, 1, -48), Color3.fromRGB(48, 134, 82))
+rationConfirmBtn.TextSize = 14
+
+rationSuggestBtn.MouseButton1Click:Connect(function()
+	RequestRationActionRemote:FireServer({ Action = "SuggestAll" })
+end)
+rationConfirmBtn.MouseButton1Click:Connect(function()
+	RequestRationActionRemote:FireServer({ Action = "Confirm" })
+end)
 
 -- 8. CENTER MODAL: Match End
 local endModal = makePanel("MatchEndModal", UDim2.fromOffset(440, 220), UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
@@ -342,8 +473,8 @@ restartMatchBtn.TextSize = 16
 
 -- Client UI State
 local latestState: any = nil
-local selectedContainerId = "general_crate"
-local moveTargetContainerId = "food_cabinet"
+local selectedContainerId = "base_storage"
+local moveTargetContainerId = "base_storage"
 local selectedFloorId = "ground"
 local selectedContributors: { [string]: boolean } = {}
 
@@ -363,13 +494,132 @@ local function getSelectedContributorList(): { string }
 end
 
 local SHORT_CONTAINER_NAMES = {
-	general_crate = "General",
-	food_cabinet = "Food",
-	water_container = "Water",
-	refrigerator = "Fridge",
-	tool_storage = "Tools",
-	weapon_storage = "Weapons",
+	base_storage = "Base Storage",
 }
+
+local function renderDawnRationModal()
+	if not latestState then
+		rationModal.Visible = false
+		return
+	end
+	local dr = latestState.DawnRation
+	local isActive = latestState.Phase == "DawnRation" and dr and dr.Active == true
+	rationModal.Visible = isActive
+	if not isActive then
+		return
+	end
+
+	local sh = latestState.Shelter or {}
+	local isHost = sh.IsHost == true
+	local dayNum = dr.DayNumber or latestState.DayNumber or 1
+	rationTitleLbl.Text = string.format(
+		"DAWN RATION DISTRIBUTION — DAY %d  (Auto-confirm in %ds)",
+		dayNum,
+		latestState.PhaseTimeRemaining or 0
+	)
+	rationStockLbl.Text = string.format(
+		"Base Stock: %d Food, %d Water  |  Assigned: %dF, %dW  |  Remaining: %dF, %dW",
+		dr.AvailableFood or 0,
+		dr.AvailableWater or 0,
+		dr.ProjectedFood or 0,
+		dr.ProjectedWater or 0,
+		dr.RemainingFood or 0,
+		dr.RemainingWater or 0
+	)
+	rationStockLbl.TextColor3 = if (dr.RemainingFood or 0) < 0 or (dr.RemainingWater or 0) < 0
+		then Color3.fromRGB(255, 115, 115)
+		else Color3.fromRGB(165, 235, 185)
+
+	if isHost then
+		rationRoleLbl.Text = "You are the Host: assign Food and Water portions independently (1 standard item = 2 portions), then Confirm."
+	else
+		rationRoleLbl.Text = string.format("Viewing live distribution controlled by Host (%s)...", tostring(sh.HostName or "Host"))
+	end
+
+	rationSuggestBtn.Visible = isHost
+	rationConfirmBtn.Visible = isHost
+	local overBudget = (dr.RemainingFood or 0) < 0 or (dr.RemainingWater or 0) < 0
+	rationConfirmBtn.BackgroundColor3 = if overBudget then Color3.fromRGB(110, 56, 56) else Color3.fromRGB(48, 134, 82)
+
+	for _, child in ipairs(rationScroll:GetChildren()) do
+		if not child:IsA("UIListLayout") then
+			child:Destroy()
+		end
+	end
+
+	local rows = dr.Survivors or {}
+	for _, s in ipairs(rows) do
+		local row = Instance.new("Frame")
+		row.Size = UDim2.new(1, -8, 0, 54)
+		row.BackgroundColor3 = if not s.IsAlive
+			then Color3.fromRGB(52, 28, 30)
+			elseif not s.Eligible then Color3.fromRGB(42, 38, 34)
+			else Color3.fromRGB(30, 36, 46)
+		row.BorderSizePixel = 0
+		row.Parent = rationScroll
+		addCorner(row, 5)
+
+		local title = string.format("%s [%s | %s]", tostring(s.DisplayName), tostring(s.SurvivorType), tostring(s.Profession))
+		makeLabel(row, title, UDim2.fromOffset(320, 20), UDim2.fromOffset(8, 4), 12, true, if s.IsAlive then Color3.fromRGB(240, 244, 248) else Color3.fromRGB(255, 125, 125))
+
+		local statusStr = if not s.IsAlive
+			then "DEAD"
+			elseif not s.Eligible then ("INELIGIBLE (" .. tostring(s.EligibilityReason) .. ")")
+			else string.format(
+				"HP %d/%d | Missed Food: %d | Missed Water: %d",
+				math.floor(s.Health or 0),
+				math.floor(s.MaxHealth or 100),
+				s.ConsecutiveMissedFoodDays or 0,
+				s.ConsecutiveMissedWaterDays or 0
+			)
+		makeLabel(row, statusStr, UDim2.fromOffset(340, 20), UDim2.fromOffset(8, 26), 10, false, Color3.fromRGB(205, 214, 226))
+
+		if s.Eligible then
+			local foodOn = s.AssignedFood == true
+			local waterOn = s.AssignedWater == true
+			local sid = s.SurvivorId
+
+			local fBtn = makeButton(
+				row,
+				if foodOn then "Food: YES" else "Food: NO",
+				UDim2.fromOffset(104, 30),
+				UDim2.new(1, -224, 0.5, -15),
+				if foodOn then Color3.fromRGB(168, 96, 48) else Color3.fromRGB(56, 60, 72)
+			)
+			fBtn.TextSize = 11
+			if isHost then
+				fBtn.MouseButton1Click:Connect(function()
+					RequestRationActionRemote:FireServer({
+						Action = "UpdateDraft",
+						TargetSurvivorId = sid,
+						Category = "Food",
+						Assigned = not foodOn,
+					})
+				end)
+			end
+
+			local wBtn = makeButton(
+				row,
+				if waterOn then "Water: YES" else "Water: NO",
+				UDim2.fromOffset(104, 30),
+				UDim2.new(1, -112, 0.5, -15),
+				if waterOn then Color3.fromRGB(48, 118, 174) else Color3.fromRGB(56, 60, 72)
+			)
+			wBtn.TextSize = 11
+			if isHost then
+				wBtn.MouseButton1Click:Connect(function()
+					RequestRationActionRemote:FireServer({
+						Action = "UpdateDraft",
+						TargetSurvivorId = sid,
+						Category = "Water",
+						Assigned = not waterOn,
+					})
+				end)
+			end
+		end
+	end
+	rationScroll.CanvasSize = UDim2.fromOffset(0, #rows * 60)
+end
 
 local function clearListChildren(parent: Instance)
 	for _, child in ipairs(parent:GetChildren()) do
@@ -432,7 +682,7 @@ local function renderStorageDrawer()
 		btnX += 52
 
 		if inShelter then
-			local depBtn = makeButton(row, "Dep 1", UDim2.fromOffset(44, 22), UDim2.fromOffset(btnX, 25), Color3.fromRGB(54, 118, 76))
+			local depBtn = makeButton(row, "Store 1", UDim2.fromOffset(52, 22), UDim2.fromOffset(btnX, 25), Color3.fromRGB(54, 118, 76))
 			depBtn.TextSize = 10
 			depBtn.MouseButton1Click:Connect(function()
 				RequestInventoryActionRemote:FireServer({
@@ -442,22 +692,7 @@ local function renderStorageDrawer()
 					Quantity = 1,
 				})
 			end)
-			btnX += 48
-		end
-
-		if inShelter and entry.ConsumableKind then
-			local useBtn = makeButton(row, "Use", UDim2.fromOffset(38, 22), UDim2.fromOffset(btnX, 25), Color3.fromRGB(148, 92, 52))
-			useBtn.TextSize = 10
-			useBtn.MouseButton1Click:Connect(function()
-				RequestInventoryActionRemote:FireServer({
-					Action = "ConsumeEntry",
-					SourceKind = "Backpack",
-					SourceId = tostring(localPlayer.UserId),
-					EntryId = entry.EntryId,
-					ExpectedKind = entry.ConsumableKind,
-				})
-			end)
-			btnX += 42
+			btnX += 56
 		end
 
 		if #nearby > 0 then
@@ -535,7 +770,7 @@ local function renderStorageDrawer()
 
 			makeLabel(row, formatEntryTitle(entry), UDim2.new(1, -8, 0, 20), UDim2.fromOffset(4, 2), 11, true, Color3.fromRGB(235, 245, 235))
 
-			local takeBtn = makeButton(row, "Take 1", UDim2.fromOffset(54, 22), UDim2.fromOffset(4, 25), Color3.fromRGB(64, 108, 152))
+			local takeBtn = makeButton(row, "Pack 1 (Loadout)", UDim2.fromOffset(118, 22), UDim2.fromOffset(4, 25), Color3.fromRGB(64, 108, 152))
 			takeBtn.TextSize = 10
 			takeBtn.MouseButton1Click:Connect(function()
 				RequestInventoryActionRemote:FireServer({
@@ -545,32 +780,6 @@ local function renderStorageDrawer()
 					Quantity = 1,
 				})
 			end)
-
-			local moveBtn = makeButton(row, "Move 1", UDim2.fromOffset(54, 22), UDim2.fromOffset(62, 25), Color3.fromRGB(84, 86, 128))
-			moveBtn.TextSize = 10
-			moveBtn.MouseButton1Click:Connect(function()
-				RequestInventoryActionRemote:FireServer({
-					Action = "TransferContainer",
-					FromContainerId = selectedContainer.Id,
-					ToContainerId = moveTargetContainerId,
-					EntryId = entry.EntryId,
-					Quantity = 1,
-				})
-			end)
-
-			if entry.ConsumableKind then
-				local useBtn = makeButton(row, "Consume 1", UDim2.fromOffset(74, 22), UDim2.fromOffset(120, 25), Color3.fromRGB(156, 92, 54))
-				useBtn.TextSize = 10
-				useBtn.MouseButton1Click:Connect(function()
-					RequestInventoryActionRemote:FireServer({
-						Action = "ConsumeEntry",
-						SourceKind = "Container",
-						SourceId = selectedContainer.Id,
-						EntryId = entry.EntryId,
-						ExpectedKind = entry.ConsumableKind,
-					})
-				end)
-			end
 		end
 		containerScroll.CanvasSize = UDim2.fromOffset(0, #cEntries * 56)
 	end
@@ -819,19 +1028,19 @@ local function renderShelterDrawer()
 		RequestProductionActionRemote:FireServer({ Action = "PlantGarden", ContributorIds = getSelectedContributorList() })
 	end)
 
-	local harvBtn = makeButton(prodCard, if readyPlotId then "Harvest -> Food" else "No Ready Crop", UDim2.fromOffset(142, 24), UDim2.fromOffset(154, 36), if readyPlotId then Color3.fromRGB(142, 108, 48) else Color3.fromRGB(68, 72, 82))
+	local harvBtn = makeButton(prodCard, if readyPlotId then "Harvest -> Base" else "No Ready Crop", UDim2.fromOffset(142, 24), UDim2.fromOffset(154, 36), if readyPlotId then Color3.fromRGB(142, 108, 48) else Color3.fromRGB(68, 72, 82))
 	harvBtn.TextSize = 10
 	harvBtn.MouseButton1Click:Connect(function()
 		if readyPlotId then
-			RequestProductionActionRemote:FireServer({ Action = "HarvestGarden", PlotId = readyPlotId, TargetContainerId = "food_cabinet" })
+			RequestProductionActionRemote:FireServer({ Action = "HarvestGarden", PlotId = readyPlotId, TargetContainerId = "base_storage" })
 		end
 	end)
 
-	local colWaterBtn = makeButton(prodCard, "Collect Water -> Tank", UDim2.fromOffset(290, 24), UDim2.fromOffset(6, 66), Color3.fromRGB(54, 108, 158))
+	local colWaterBtn = makeButton(prodCard, "Collect Water -> Base Storage", UDim2.fromOffset(290, 24), UDim2.fromOffset(6, 66), Color3.fromRGB(54, 108, 158))
 	colWaterBtn.TextSize = 10
 	colWaterBtn.MouseButton1Click:Connect(function()
 		local amt = math.max(1, prod.WaterStored or 1)
-		RequestProductionActionRemote:FireServer({ Action = "CollectWater", TargetContainerId = "water_container", Amount = amt })
+		RequestProductionActionRemote:FireServer({ Action = "CollectWater", TargetContainerId = "base_storage", Amount = amt })
 	end)
 
 	makeLabel(prodCard, "Build Garden/Collector under Exterior tab.", UDim2.new(1, -10, 0, 18), UDim2.fromOffset(6, 94), 9, false, Color3.fromRGB(185, 210, 195))
@@ -958,23 +1167,11 @@ local function renderSurvivorsDrawer()
 		makeLabel(row, info, UDim2.new(1, -10, 0, 18), UDim2.fromOffset(6, 22), 10, false, Color3.fromRGB(195, 208, 220))
 
 		if alive then
-			local feedBtn = makeButton(row, "Feed", UDim2.fromOffset(58, 24), UDim2.fromOffset(6, 44), Color3.fromRGB(156, 88, 54))
-			feedBtn.TextSize = 10
-			feedBtn.MouseButton1Click:Connect(function()
-				RequestSurvivorActionRemote:FireServer({ Action = "RationSurvivor", TargetSurvivorId = s.SurvivorId, Category = "Food" })
-			end)
-
-			local waterBtn = makeButton(row, "Water", UDim2.fromOffset(58, 24), UDim2.fromOffset(68, 44), Color3.fromRGB(54, 114, 168))
-			waterBtn.TextSize = 10
-			waterBtn.MouseButton1Click:Connect(function()
-				RequestSurvivorActionRemote:FireServer({ Action = "RationSurvivor", TargetSurvivorId = s.SurvivorId, Category = "Water" })
-			end)
-
 			local selBtn = makeButton(
 				row,
 				if isSel then "Selected" else "Select Labor",
-				UDim2.fromOffset(92, 24),
-				UDim2.fromOffset(130, 44),
+				UDim2.fromOffset(110, 24),
+				UDim2.fromOffset(6, 44),
 				if isSel then Color3.fromRGB(54, 132, 86) else Color3.fromRGB(68, 78, 98)
 			)
 			selBtn.TextSize = 10
@@ -983,7 +1180,7 @@ local function renderSurvivorsDrawer()
 				renderSurvivorsDrawer()
 			end)
 
-			local idleBtn = makeButton(row, "Idle", UDim2.fromOffset(52, 24), UDim2.fromOffset(226, 44), Color3.fromRGB(74, 80, 96))
+			local idleBtn = makeButton(row, "Idle", UDim2.fromOffset(64, 24), UDim2.fromOffset(122, 44), Color3.fromRGB(74, 80, 96))
 			idleBtn.TextSize = 10
 			idleBtn.MouseButton1Click:Connect(function()
 				RequestSurvivorActionRemote:FireServer({ Action = "SetAssignment", TargetSurvivorId = s.SurvivorId, Assignment = "Idle" })
@@ -994,12 +1191,6 @@ local function renderSurvivorsDrawer()
 end
 
 -- Wire top-level buttons
-eatButton.MouseButton1Click:Connect(function()
-	RequestConsumeRemote:FireServer("Food")
-end)
-drinkButton.MouseButton1Click:Connect(function()
-	RequestConsumeRemote:FireServer("Water")
-end)
 toggleStorageBtn.MouseButton1Click:Connect(function()
 	shelterPanel.Visible = false
 	survivorsPanel.Visible = false
@@ -1257,6 +1448,11 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 	if input.KeyCode == Enum.KeyCode.LeftShift then
 		RequestSprintStateRemote:FireServer(true)
+	elseif input.KeyCode == Enum.KeyCode.F8 then
+		if latestState and latestState.IsDevAuthorized == true then
+			devPanelVisibleByToggle = not devPanelVisibleByToggle
+			devPanel.Visible = devPanelVisibleByToggle
+		end
 	elseif input.KeyCode == Enum.KeyCode.I then
 		shelterPanel.Visible = false
 		survivorsPanel.Visible = false
@@ -1308,9 +1504,10 @@ end
 
 local PHASE_DISPLAY = {
 	DayZero = { Title = "DAY 0 — SUPERMARKET", Color = Color3.fromRGB(255, 215, 110) },
+	DawnRation = { Title = "DAWN — RATION DISTRIBUTION", Color = Color3.fromRGB(255, 210, 120) },
 	Day = { Title = "DAY 1 — SHELTER", Color = Color3.fromRGB(150, 225, 255) },
 	Sunset = { Title = "SUNSET — PREPARE SHELTER", Color = Color3.fromRGB(255, 155, 85) },
-	Night = { Title = "NIGHT — SURVIVE", Color = Color3.fromRGB(240, 105, 105) },
+	Night = { Title = "NIGHT — ACTIVE VIGILANCE", Color = Color3.fromRGB(240, 105, 105) },
 	MatchEnd = { Title = "MATCH COMPLETE", Color = Color3.fromRGB(220, 220, 230) },
 }
 
@@ -1353,7 +1550,9 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 	local pInfo = PHASE_DISPLAY[state.Phase] or { Title = tostring(state.Phase), Color = Color3.fromRGB(240, 240, 240) }
 	local dayNum = math.max(1, tonumber(state.DayNumber) or 1)
 	local targetDays = math.max(1, tonumber(state.TargetDays) or 3)
-	if state.Phase == "Day" then
+	if state.Phase == "DawnRation" then
+		phaseLabel.Text = string.format("DAWN DAY %d / %d — RATIONS", dayNum, targetDays)
+	elseif state.Phase == "Day" then
 		phaseLabel.Text = string.format("DAY %d / %d — SHELTER", dayNum, targetDays)
 	elseif state.Phase == "Sunset" then
 		phaseLabel.Text = string.format("DAY %d / %d — SUNSET", dayNum, targetDays)
@@ -1365,8 +1564,8 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 	phaseLabel.TextColor3 = pInfo.Color
 	timerLabel.Text = if state.Phase == "MatchEnd" then "--:--" else formatTime(state.PhaseTimeRemaining or 0)
 
-	-- Dev controls visibility & state
-	devPanel.Visible = state.IsDevAuthorized == true
+	-- Dev controls hidden by default in 0.7.1 (toggle via [F8] if dev-authorized)
+	devPanel.Visible = (state.IsDevAuthorized == true) and devPanelVisibleByToggle
 	fastModeBtn.Text = if state.DevFastMode then "Fast Timers: ON" else "Fast Timers: OFF"
 	fastModeBtn.BackgroundColor3 = if state.DevFastMode then Color3.fromRGB(52, 126, 86) else Color3.fromRGB(68, 76, 94)
 
@@ -1386,27 +1585,13 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 			elseif surv.MaxStamina < 100 then Color3.fromRGB(255, 195, 100)
 			else Color3.fromRGB(120, 195, 245)
 
-		local ate = (surv.FoodConsumedToday or 0) >= 1
-		local drank = (surv.WaterConsumedToday or 0) >= 1
-		foodStatusLabel.Text = string.format(
-			"Food Today: %s (%d missed)",
-			if ate then "FED" else "HUNGRY",
-			surv.ConsecutiveMissedFoodDays or 0
-		)
-		foodStatusLabel.TextColor3 = if ate then Color3.fromRGB(125, 235, 145) else Color3.fromRGB(255, 195, 110)
+		local missedF = surv.ConsecutiveMissedFoodDays or 0
+		local missedW = surv.ConsecutiveMissedWaterDays or 0
+		foodStatusLabel.Text = string.format("Food: %s (%d missed)", if missedF == 0 then "FED" else "HUNGRY", missedF)
+		foodStatusLabel.TextColor3 = if missedF == 0 then Color3.fromRGB(125, 235, 145) else Color3.fromRGB(255, 145, 110)
 
-		waterStatusLabel.Text = string.format(
-			"Water Today: %s (%d missed)",
-			if drank then "HYDRATED" else "THIRSTY",
-			surv.ConsecutiveMissedWaterDays or 0
-		)
-		waterStatusLabel.TextColor3 = if drank then Color3.fromRGB(125, 235, 145) else Color3.fromRGB(145, 205, 250)
-
-		local inShelter = (state.Phase == "Day" or state.Phase == "Sunset" or state.Phase == "Night")
-		local canEat = inShelter and surv.IsAlive and (not ate) and ((avail.Food or 0) >= 1)
-		local canDrink = inShelter and surv.IsAlive and (not drank) and ((avail.Water or 0) >= 1)
-		eatButton.BackgroundTransparency = if canEat then 0 else 0.55
-		drinkButton.BackgroundTransparency = if canDrink then 0 else 0.55
+		waterStatusLabel.Text = string.format("Water: %s (%d missed)", if missedW == 0 then "HYDRATED" else "THIRSTY", missedW)
+		waterStatusLabel.TextColor3 = if missedW == 0 then Color3.fromRGB(125, 235, 145) else Color3.fromRGB(255, 195, 110)
 	end
 
 	-- Backpack Summary
@@ -1511,21 +1696,15 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 	local shortageText = if #shortageParts > 0 then (" | SHORTAGE: " .. table.concat(shortageParts, ", ")) else ""
 
 	if state.Phase == "DayZero" then
-		objectiveLabel.Text = "DAY 0: Scavenge supplies [E] (Hold Shift to Sprint). Press [I] to manage backpack."
+		objectiveLabel.Text = "DAY 0: Scavenge supplies [E] (Hold Shift to Sprint). Supplies transfer to Base Storage on arrival."
+	elseif state.Phase == "DawnRation" then
+		objectiveLabel.Text = "DAWN RATIONS: Host allocates today's Food & Water portions to begin the day."
 	elseif onExp and state.Phase ~= "MatchEnd" then
-		objectiveLabel.Text = "EXPEDITION (Abandoned Suburb): Scavenge [E] and return via Exit Gate or [T] before Night!"
+		objectiveLabel.Text = "EXPEDITION (Abandoned Suburb): Scavenge [E] into backpack and return via Exit Gate before Night!"
 	elseif state.Phase == "Day" then
-		if #entries > 0 then
-			objectiveLabel.Text = "SHELTER: Deposit backpack items [E]/[I]." .. shortageText
-		else
-			objectiveLabel.Text = "SHELTER: [H] Build/Produce | [R] Ration/Recruit | [T] Expeditions/Barter" .. shortageText
-		end
+		objectiveLabel.Text = "SHELTER: Open doors [E] to explore property | [I] Base Inventory | [H] Upgrades | [R] Labor | [T] Expeditions" .. shortageText
 	elseif state.Phase == "Sunset" then
-		objectiveLabel.Text = string.format(
-			"SUNSET: %s before Nightfall!%s",
-			if state.AutoRationEnabled then "Auto-Ration will feed Home team" else "Allocate rations [R] or enable Auto-Ration [T]",
-			shortageText
-		)
+		objectiveLabel.Text = "SUNSET: Finish outdoor tasks and check doors & windows [E]/[F] before Nightfall." .. shortageText
 	elseif state.Phase == "Night" then
 		if state.SupernaturalThreatsEnabled then
 			objectiveLabel.Text = if #exposed > 0
@@ -1556,6 +1735,7 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 	local homeE = (state.TeamEnergy and state.TeamEnergy.Home) or { TotalRemainingEnergy = 0, TotalMaxEnergy = 0 }
 	homeEnergyLabel.Text = string.format("Home Energy: %d / %d E", homeE.TotalRemainingEnergy or 0, homeE.TotalMaxEnergy or 0)
 
+	renderDawnRationModal()
 	if storagePanel.Visible then
 		renderStorageDrawer()
 	end

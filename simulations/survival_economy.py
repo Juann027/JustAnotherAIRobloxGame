@@ -363,6 +363,52 @@ def main() -> None:
             verdict = "SURVIVES" if nf >= 0 and nw >= 0 else ("RAZOR-THIN" if nf >= -2 and nw >= -2 else "STARVATION SPIRAL")
             print(f"    - {s_name:52s} -> Net {nf:+3d}F / {nw:+3d}W [{verdict}]")
 
+    # 9. Version 0.7.1: Two-Person Food/Water Items (2 Portions Standard, 3 Portions Large, 1 Portion Produced)
+    print("\n=== 9. TWO-PERSON PORTION ECONOMY ANALYSIS (0.7.1) ===")
+    # Read actual Abandoned Suburb & NPC pool item counts directly from source
+    world_text = WORLD_PATH.read_text(encoding="utf-8")
+    exp_m = re.search(r"local EXPEDITION_LOOT_PLAN\s*=\s*\{([\s\S]*?)\n\}", world_text)
+    exp_ids = re.findall(r'ItemId\s*=\s*"([^"]+)"', exp_m.group(1)) if exp_m else []
+    exp_food_p = sum(catalog[i].resource_units for i in exp_ids if i in catalog and catalog[i].category == "Food")
+    exp_water_p = sum(catalog[i].resource_units for i in exp_ids if i in catalog and catalog[i].category == "Water")
+
+    cfg_text = CONFIG_PATH.read_text(encoding="utf-8")
+    npc_m = re.search(r"NpcLootPool\s*=\s*\{([\s\S]*?)\n\t\},", cfg_text)
+    npc_food_p, npc_water_p = 0, 0
+    if npc_m:
+        for nm in re.finditer(r'ItemId\s*=\s*"([^"]+)"[\s\S]*?Quantity\s*=\s*(\d+)', npc_m.group(1)):
+            iid, qty = nm.group(1), int(nm.group(2))
+            if iid in catalog:
+                if catalog[iid].category == "Food":
+                    npc_food_p += catalog[iid].resource_units * qty
+                elif catalog[iid].category == "Water":
+                    npc_water_p += catalog[iid].resource_units * qty
+
+    print(
+        f"Day 0 Supermarket total portions: {sm_food}F / {sm_water}W "
+        f"(canned_beans={catalog['canned_beans'].resource_units}F, canned_soup={catalog['canned_soup'].resource_units}F, "
+        f"emergency_ration={catalog['emergency_ration'].resource_units}F, water_bottle={catalog['water_bottle'].resource_units}W, "
+        f"water_gallon={catalog['water_gallon'].resource_units}W)"
+    )
+    print(f"Abandoned Suburb finite portions: {exp_food_p}F / {exp_water_p}W")
+    print(f"NPC Scavenging Pool finite portions: {npc_food_p}F / {npc_water_p}W")
+    print("Produced items remain 1 portion each (fresh_vegetables=1F, collected_water=1W); Barter offers adjusted to 1x item (2F/2W).")
+
+    for grp_name, surv_count, d0_cap_ratio in [
+        ("Solo (1H + 1NPC = 2)", 2, 0.70),
+        ("2 Humans (= 2)", 2, 0.85),
+        ("4 Humans (= 4)", 4, 1.00),
+    ]:
+        demand_3d = surv_count * 3
+        demand_7d = surv_count * 7
+        d0_f = int(sm_food * d0_cap_ratio)
+        d0_w = int(sm_water * d0_cap_ratio)
+        print(
+            f"  - {grp_name:22s}: Est Day 0 Haul={d0_f:2d}F/{d0_w:2d}W | "
+            f"3d Demand={demand_3d:2d}F/{demand_3d:2d}W (Net {d0_f-demand_3d:+3d}F/{d0_w-demand_3d:+3d}W before exp/prod) | "
+            f"7d Demand={demand_7d:2d}F/{demand_7d:2d}W (Deficit {d0_f-demand_7d:+3d}F/{d0_w-demand_7d:+3d}W -> bridged by exp/prod)"
+        )
+
     print(
         "\n0.5.0 Strategy Tradeoffs:\n"
         "  1. Food Priority (Garden Lv1): Costs 1 wood + 1 nails + 3E; yields +6F over 7d (+9F with Farmer), "

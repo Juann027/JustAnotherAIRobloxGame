@@ -93,4 +93,20 @@ Generated from [survival_economy.py](file:///C:/Users/Juan/.gemini/antigravity/s
   - Combined with 4-Human labor (`16E/day`) enabling early **Garden Lv2** (`2` simultaneous plots) and **Water Collector Lv2** (`3W/day`), 3-Human and 4-Human co-op now have viable 7-day recovery paths while keeping Solo/2H tight.
 - **Pacing Tuning**: Kept standard `Day = 150s`, `Sunset = 45s`, shortened calm `SandboxNightDuration` to `12s` (`4s` in FastMode), and defaulted `Config.Sandbox.DefaultEpisodeMode = "SevenDay"` (with `ThreeDay` toggleable).
 
+## 9. Two-Person Food & Water Items & Dawn Rationing Economy (Version 0.7.1 — Provisional)
+- **Portion Changes (`ItemCatalog.luau`)**:
+  - Standard items now supply **2 individual survivor portions** each: `canned_beans` (`2F`), `canned_soup` (`2F`), `water_bottle` (`2W`). Unused portions are preserved across storage and transfers.
+  - Larger multi-portion packs scale proportionally without blindly doubling: `emergency_ration` (`3F`), `water_gallon` (`3W`).
+  - Produced renewable items remain **1 portion** each: `fresh_vegetables` (`1F`), `collected_water` (`1W`), preserving Garden & Water Collector balance.
+  - Luxury barter offers (`barter_choc_food`, `barter_choc_water`) adjusted from `2x` to `1x` item so each trade still yields `2F` / `2W` rather than accidentally doubling to `4F` / `4W`.
+- **Resource Availability Impact (Read from `Config.luau`, `ItemCatalog.luau`, `WorldBuilder.luau`)**:
+  - **Day 0 Supermarket**: `12F` (`canned_beans` x2 = 4F, `canned_soup` x1 = 2F, `emergency_ration` x2 = 6F) and `12W` (`water_bottle` x3 = 6W, `water_gallon` x2 = 6W) — up from `7F / 7W`.
+  - **Abandoned Suburban Property (Physical Expedition, finite)**: `14F` (`canned_beans` x2, `canned_soup` x2, `emergency_ration` x2) and `14W` (`water_bottle` x4, `water_gallon` x2).
+  - **NPC Scavenging Pool (finite)**: `14F` and `14W` across finite draws.
+- **Group Scenario Comparison (Provisional — Do Not Lock Final Values Yet)**:
+  - **Solo (`1H + 1NPC = 2`, 70% Day 0 haul ~ `8F / 8W`)**: Comfortably clears a 3-day match (`6F / 6W` demand) with room for construction/exploration; 7-day match (`14F / 14W` demand) still requires at least 1 expedition or renewable production.
+  - **2 Humans (`2`, 85% Day 0 haul ~ `10F / 10W`)**: Strong 3-day foundation; 7-day match (`14F / 14W`) requires 1 expedition or production.
+  - **4 Humans (`4`, 100% Day 0 haul = `12F / 12W`)**: Covers exact 3-day demand (`12F / 12W`) with zero waste; 7-day match (`28F / 28W`) requires expeditions, production, and barter.
+- **Next Balance Pass**: Because `12F / 12W` on Day 0 + `14F / 14W` at Abandoned Suburb makes Solo/2-player noticeably more forgiving, Supermarket/Expedition item counts should be revisited once the larger three-floor house, active nighttime vigilance, and Phase II horror threats are playtested.
+
 *Note: All costs, capacities, Energy modifiers, expedition pools, and barter offers remain provisional until Phase II psychological horror (`0.8.x`) is integrated. No artificial daily free-supply replenishment is used.*

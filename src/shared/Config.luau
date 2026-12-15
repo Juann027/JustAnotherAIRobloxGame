@@ -9,97 +9,24 @@
 
 local Config = {}
 
-Config.Version = "0.7.0"
+Config.Version = "0.7.1"
 
--- Inventory
+-- Inventory (0.7.1: Centralized Base Inventory in dedicated Storage Room; Backpack for Day 0 & Expeditions)
 Config.BackpackCapacity = 8
 Config.MaxBackpackCapacity = 16
+Config.PrimaryStorageContainerId = "base_storage"
 
--- Shelter storage containers (associated with stable RoomIds across all 3 floors)
+-- Gameplay-facing storage model: ONE centralized shared shelter inventory.
+-- Physical cabinets, refrigerators, shelves, and racks remain world props/infrastructure;
+-- room upgrades expand base_storage capacity so no upgrade becomes useless.
 Config.Containers = {
-	-- Ground Floor (Starting)
 	{
-		Id = "general_crate",
-		DisplayName = "General Storage Crate",
-		RoomId = "kitchen",
-		Capacity = 16,
+		Id = "base_storage",
+		DisplayName = "Shelter Base Storage",
+		RoomId = "storage_room",
+		Capacity = 48,
 		AllowedCategories = nil,
-		AssetKey = "prop_shelter_storage_crate",
-	},
-	{
-		Id = "food_cabinet",
-		DisplayName = "Food Storage Cabinet",
-		RoomId = "kitchen",
-		Capacity = 12,
-		AllowedCategories = { "Food" },
-		AssetKey = "prop_shelter_food_cabinet",
-	},
-	{
-		Id = "water_container",
-		DisplayName = "Water Storage Container",
-		RoomId = "kitchen",
-		Capacity = 12,
-		AllowedCategories = { "Water" },
-		AssetKey = "prop_shelter_water_container",
-	},
-	{
-		Id = "refrigerator",
-		DisplayName = "Refrigerator",
-		RoomId = "kitchen",
-		Capacity = 10,
-		AllowedCategories = { "Food", "Water" },
-		AssetKey = "prop_shelter_refrigerator",
-	},
-	{
-		Id = "tool_storage",
-		DisplayName = "Tool Storage",
-		RoomId = "living_room",
-		Capacity = 10,
-		AllowedCategories = { "Tools", "Materials" },
-		AssetKey = "prop_shelter_tool_storage",
-	},
-	-- Ground Floor (Unlockable Rooms)
-	{
-		Id = "pantry_shelves",
-		DisplayName = "Pantry Shelves",
-		RoomId = "pantry",
-		Capacity = 8,
-		AllowedCategories = { "Food" },
-		AssetKey = "prop_shelter_pantry_shelves",
-	},
-	{
-		Id = "garage_rack",
-		DisplayName = "Garage Tool Rack",
-		RoomId = "garage",
-		Capacity = 8,
-		AllowedCategories = { "Tools", "Materials" },
-		AssetKey = "prop_shelter_garage_rack",
-	},
-	-- Upper Floor
-	{
-		Id = "weapon_storage",
-		DisplayName = "Weapon Storage",
-		RoomId = "bedroom",
-		Capacity = 8,
-		AllowedCategories = { "Weapons" },
-		AssetKey = "prop_shelter_weapon_storage",
-	},
-	-- Basement (Unlockable Rooms)
-	{
-		Id = "basement_materials_rack",
-		DisplayName = "Basement Materials Rack",
-		RoomId = "materials_storage",
-		Capacity = 12,
-		AllowedCategories = { "Materials" },
-		AssetKey = "prop_shelter_materials_rack",
-	},
-	{
-		Id = "basement_water_tank",
-		DisplayName = "Basement Water Tank",
-		RoomId = "water_reservoir",
-		Capacity = 16,
-		AllowedCategories = { "Water" },
-		AssetKey = "prop_shelter_water_tank",
+		AssetKey = "prop_shelter_base_storage",
 	},
 }
 
@@ -139,11 +66,25 @@ Config.Shelter = {
 	ShelterId = "suburban_house_01",
 	DisplayName = "Suburban Three-Floor Shelter",
 	Floors = {
-		{ Id = "ground", DisplayName = "Ground Floor" },
-		{ Id = "upper", DisplayName = "Upper Floor" },
-		{ Id = "basement", DisplayName = "Basement" },
-		{ Id = "exterior", DisplayName = "Exterior Yard" },
+		{ Id = "ground", DisplayName = "Ground Floor", ElevationY = 0.8, CameraAnchorOffset = { X = 0, Y = 42, Z = 48 } },
+		{ Id = "upper", DisplayName = "Upper Floor", ElevationY = 14.0, CameraAnchorOffset = { X = 0, Y = 54, Z = 48 } },
+		{ Id = "basement", DisplayName = "Basement", ElevationY = -12.0, CameraAnchorOffset = { X = 0, Y = 26, Z = 48 } },
+		{ Id = "exterior", DisplayName = "Exterior Property", ElevationY = 0.5, CameraAnchorOffset = { X = 0, Y = 58, Z = 68 } },
 	},
+	-- Residential property exploration bounds (distinct from physical defenses; small fences are NOT supernatural-proof)
+	PropertyBounds = {
+		MinX = -55,
+		MaxX = 55,
+		MinZ = -55,
+		MaxZ = 55,
+		Zones = {
+			{ Id = "front_porch", DisplayName = "Front Porch", CenterOffset = { X = -12, Y = 1.0, Z = 24 }, Size = { X = 14, Y = 0.6, Z = 8 } },
+			{ Id = "front_lawn", DisplayName = "Front Lawn", CenterOffset = { X = 0, Y = 0.6, Z = 38 }, Size = { X = 88, Y = 0.4, Z = 24 } },
+			{ Id = "backyard", DisplayName = "Backyard", CenterOffset = { X = 0, Y = 0.6, Z = -36 }, Size = { X = 88, Y = 0.4, Z = 28 } },
+			{ Id = "expedition_gate", DisplayName = "Expedition Departure Gate", CenterOffset = { X = -12, Y = 2.5, Z = 51 }, Size = { X = 10, Y = 5, Z = 2 } },
+		},
+	},
+	RefrigerationRequiresElectricity = true,
 	Occupancy = {
 		SoloCompanionAllowance = 1,
 		QualifyingRoomsPerAdditionalNpc = 2,
@@ -153,19 +94,37 @@ Config.Shelter = {
 	Rooms = {
 		-- GROUND FLOOR
 		{
+			Id = "storage_room",
+			FloorId = "ground",
+			RoomType = "StorageRoom",
+			DisplayName = "Storage Room",
+			StartsUnlocked = true,
+			QualifiesForNpcExpansion = false,
+			Bounds = { CenterOffset = { X = 10, Y = 6.5, Z = 8 }, Size = { X = 12, Y = 11, Z = 10 } },
+			Windows = {},
+			Doors = {},
+			Functions = { "base_storage" },
+			RepairRequirements = STD_REPAIR,
+			LevelUpgrades = {
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Organized shelving (+8 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 8 } },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "High-density racks (+12 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 12 } },
+			},
+		},
+		{
 			Id = "living_room",
 			FloorId = "ground",
 			RoomType = "LivingRoom",
 			DisplayName = "Living Room",
 			StartsUnlocked = true,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = -12, Y = 6.5, Z = 10 }, Size = { X = 24, Y = 11, Z = 20 } },
 			Windows = { "living_room_window" },
 			Doors = { "front_door" },
 			Functions = { "shelter_management", "host_controls", "tool_storage" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Reinforces community hub (+2 tool_storage slots)", ContainerBonus = { Id = "tool_storage", Slots = 2 } },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Advanced hub (+4 tool_storage slots)", ContainerBonus = { Id = "tool_storage", Slots = 4 } },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Reinforces community hub (+4 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 4 } },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Advanced hub (+6 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 6 } },
 			},
 		},
 		{
@@ -175,13 +134,14 @@ Config.Shelter = {
 			DisplayName = "Kitchen",
 			StartsUnlocked = true,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = 12, Y = 6.5, Z = 10 }, Size = { X = 24, Y = 11, Z = 20 } },
 			Windows = {},
 			Doors = { "back_door" },
 			Functions = { "food_storage", "water_storage", "refrigerator", "rationing" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Improved food prep (+4 food_cabinet slots)", ContainerBonus = { Id = "food_cabinet", Slots = 4 } },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Advanced kitchen (+4 water_container slots)", ContainerBonus = { Id = "water_container", Slots = 4 } },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Improved kitchen cabinets (+6 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 6 } },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Advanced kitchen storage (+8 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 8 } },
 			},
 		},
 		{
@@ -191,6 +151,7 @@ Config.Shelter = {
 			DisplayName = "Dining Room",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = 12, Y = 6.5, Z = -10 }, Size = { X = 24, Y = 11, Z = 20 } },
 			Windows = {},
 			Doors = { "blocked_room_door" },
 			Functions = { "expansion_capacity", "dining_area" },
@@ -198,7 +159,7 @@ Config.Shelter = {
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
 				[1] = { LaborCost = 3, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Dining Room (+occupancy expansion)" },
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Improved dining (+2 general_crate slots)", ContainerBonus = { Id = "general_crate", Slots = 2 } },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Improved dining (+4 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 4 } },
 				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Advanced dining (+1 structural defense)", DefenseBonus = 1 },
 			},
 		},
@@ -209,14 +170,15 @@ Config.Shelter = {
 			DisplayName = "Pantry",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = 31, Y = 6.5, Z = 12 }, Size = { X = 12, Y = 11, Z = 14 } },
 			Windows = {},
 			Doors = { "pantry_door" },
 			Functions = { "food_storage" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
-				[1] = { LaborCost = 3, Requirements = { { ItemId = "wood_planks", Quantity = 1, Reusable = false }, { ItemId = "nails_box", Quantity = 1, Reusable = false }, { Tag = "tool", Quantity = 1, Reusable = true } }, Benefit = "Unlocks Pantry (8 Food slots)" },
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "+4 Pantry Food slots", ContainerBonus = { Id = "pantry_shelves", Slots = 4 } },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "+6 Pantry Food slots", ContainerBonus = { Id = "pantry_shelves", Slots = 6 } },
+				[1] = { LaborCost = 3, Requirements = { { ItemId = "wood_planks", Quantity = 1, Reusable = false }, { ItemId = "nails_box", Quantity = 1, Reusable = false }, { Tag = "tool", Quantity = 1, Reusable = true } }, Benefit = "Unlocks Pantry (+8 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 8 } },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Expanded Pantry shelving (+6 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 6 } },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Bulk Pantry storage (+8 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 8 } },
 			},
 		},
 		{
@@ -226,14 +188,15 @@ Config.Shelter = {
 			DisplayName = "Garage",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = -31, Y = 6.5, Z = 12 }, Size = { X = 12, Y = 11, Z = 14 } },
 			Windows = {},
 			Doors = { "garage_door" },
 			Functions = { "tool_storage" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
-				[1] = { LaborCost = 4, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Garage (8 Tool/Material slots)" },
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "+4 Garage rack slots", ContainerBonus = { Id = "garage_rack", Slots = 4 } },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "+6 Garage rack slots", ContainerBonus = { Id = "garage_rack", Slots = 6 } },
+				[1] = { LaborCost = 4, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Garage (+8 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 8 } },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Heavy Garage racks (+6 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 6 } },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Reinforced Garage bay (+8 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 8 } },
 			},
 		},
 
@@ -245,13 +208,14 @@ Config.Shelter = {
 			DisplayName = "Main Bedroom",
 			StartsUnlocked = true,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = -12, Y = 19.5, Z = -10 }, Size = { X = 24, Y = 11, Z = 20 } },
 			Windows = { "bedroom_window" },
 			Doors = {},
 			Functions = { "occupancy", "resting_future", "weapon_storage" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
 				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "+1 extra NPC occupancy slot (+future rest bonus)", OccupancyBonus = 1 },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "+1 extra NPC occupancy slot (+4 weapon_storage slots)", OccupancyBonus = 1, ContainerBonus = { Id = "weapon_storage", Slots = 4 } },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "+1 extra NPC occupancy slot (+6 Base Storage slots)", OccupancyBonus = 1, ContainerBonus = { Id = "base_storage", Slots = 6 } },
 			},
 		},
 		{
@@ -261,6 +225,7 @@ Config.Shelter = {
 			DisplayName = "Secondary Bedroom",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = 12, Y = 19.5, Z = -10 }, Size = { X = 20, Y = 11, Z = 16 } },
 			Windows = {},
 			Doors = { "secondary_bedroom_door" },
 			Functions = { "occupancy", "resting_future" },
@@ -278,6 +243,7 @@ Config.Shelter = {
 			DisplayName = "Guest Bedroom",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = 12, Y = 19.5, Z = 10 }, Size = { X = 20, Y = 11, Z = 16 } },
 			Windows = {},
 			Doors = { "guest_bedroom_door" },
 			Functions = { "occupancy", "resting_future" },
@@ -295,14 +261,15 @@ Config.Shelter = {
 			DisplayName = "Office",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = -12, Y = 19.5, Z = 10 }, Size = { X = 18, Y = 11, Z = 16 } },
 			Windows = {},
 			Doors = { "office_door" },
 			Functions = { "planning_future" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
-				[1] = { LaborCost = 4, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Office (counts toward room occupancy; expedition desk in 0.6.0)" },
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Future expedition coordination upgrade (0.6.0)", FutureOnly = true },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Future trade communications upgrade (0.6.0)", FutureOnly = true },
+				[1] = { LaborCost = 4, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Office (counts toward room occupancy; expedition desk hook)" },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Future expedition coordination upgrade", FutureOnly = true },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Future trade communications upgrade", FutureOnly = true },
 			},
 		},
 
@@ -314,14 +281,15 @@ Config.Shelter = {
 			DisplayName = "Materials Storage",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = false,
+			Bounds = { CenterOffset = { X = -14, Y = -6.5, Z = 10 }, Size = { X = 14, Y = 10, Z = 16 } },
 			Windows = {},
 			Doors = { "materials_storage_door" },
 			Functions = { "materials_storage" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
-				[1] = { LaborCost = 3, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Basement Materials Storage (12 Material slots)" },
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "+6 Material storage slots", ContainerBonus = { Id = "basement_materials_rack", Slots = 6 } },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "+8 Material storage slots", ContainerBonus = { Id = "basement_materials_rack", Slots = 8 } },
+				[1] = { LaborCost = 3, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Basement Materials Storage (+12 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 12 } },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "+8 Base Storage slots", ContainerBonus = { Id = "base_storage", Slots = 8 } },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "+10 Base Storage slots", ContainerBonus = { Id = "base_storage", Slots = 10 } },
 			},
 		},
 		{
@@ -331,6 +299,7 @@ Config.Shelter = {
 			DisplayName = "Workshop",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = false,
+			Bounds = { CenterOffset = { X = 0, Y = -6.5, Z = 10 }, Size = { X = 12, Y = 10, Z = 16 } },
 			Windows = {},
 			Doors = { "workshop_door" },
 			Functions = { "construction_efficiency" },
@@ -348,14 +317,15 @@ Config.Shelter = {
 			DisplayName = "Electrical Room",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = false,
+			Bounds = { CenterOffset = { X = 14, Y = -6.5, Z = 10 }, Size = { X = 14, Y = 10, Z = 16 } },
 			Windows = {},
 			Doors = { "electrical_room_door" },
 			Functions = { "electricity_future" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
-				[1] = { LaborCost = 4, Requirements = UNLOCK_STD.Requirements, Benefit = "Future Electricity infrastructure room (not active in 0.5.0)", FutureOnly = true },
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Future generator grid (unavailable in 0.5.0)", FutureOnly = true },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Future power distribution (unavailable in 0.5.0)", FutureOnly = true },
+				[1] = { LaborCost = 4, Requirements = UNLOCK_STD.Requirements, Benefit = "Future Electricity infrastructure room (not active yet)", FutureOnly = true },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "Future generator grid", FutureOnly = true },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "Future power distribution", FutureOnly = true },
 			},
 		},
 		{
@@ -365,6 +335,7 @@ Config.Shelter = {
 			DisplayName = "Infirmary",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = false,
+			Bounds = { CenterOffset = { X = -14, Y = -6.5, Z = -10 }, Size = { X = 14, Y = 10, Z = 16 } },
 			Windows = {},
 			Doors = { "infirmary_door" },
 			Functions = { "medical_future" },
@@ -382,14 +353,15 @@ Config.Shelter = {
 			DisplayName = "Water Reservoir",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = false,
+			Bounds = { CenterOffset = { X = 0, Y = -6.5, Z = -10 }, Size = { X = 12, Y = 10, Z = 16 } },
 			Windows = {},
 			Doors = { "water_reservoir_door" },
 			Functions = { "water_storage" },
 			RepairRequirements = STD_REPAIR,
 			LevelUpgrades = {
-				[1] = { LaborCost = 3, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Basement Water Reservoir (16 Water slots)" },
-				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "+8 Water reservoir slots", ContainerBonus = { Id = "basement_water_tank", Slots = 8 } },
-				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "+10 Water reservoir slots", ContainerBonus = { Id = "basement_water_tank", Slots = 10 } },
+				[1] = { LaborCost = 3, Requirements = UNLOCK_STD.Requirements, Benefit = "Unlocks Basement Water Reservoir (+12 Base Storage slots)", ContainerBonus = { Id = "base_storage", Slots = 12 } },
+				[2] = { LaborCost = 4, Requirements = UPGRADE_LV2_STD.Requirements, Benefit = "+8 Base Storage slots", ContainerBonus = { Id = "base_storage", Slots = 8 } },
+				[3] = { LaborCost = 6, Requirements = UPGRADE_LV3_STD.Requirements, Benefit = "+10 Base Storage slots", ContainerBonus = { Id = "base_storage", Slots = 10 } },
 			},
 		},
 		{
@@ -399,6 +371,7 @@ Config.Shelter = {
 			DisplayName = "Reinforced Shelter",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = true,
+			Bounds = { CenterOffset = { X = 14, Y = -6.5, Z = -10 }, Size = { X = 14, Y = 10, Z = 16 } },
 			Windows = {},
 			Doors = { "reinforced_shelter_door" },
 			Functions = { "safe_room", "structural_defense" },
@@ -418,6 +391,7 @@ Config.Shelter = {
 			DisplayName = "Garden Area",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = false,
+			Bounds = { CenterOffset = { X = -14, Y = 3.0, Z = -34 }, Size = { X = 14, Y = 6, Z = 12 } },
 			Windows = {},
 			Doors = {},
 			Functions = { "food_production" },
@@ -435,6 +409,7 @@ Config.Shelter = {
 			DisplayName = "Water Collection Area",
 			StartsUnlocked = false,
 			QualifiesForNpcExpansion = false,
+			Bounds = { CenterOffset = { X = 14, Y = 3.0, Z = -34 }, Size = { X = 14, Y = 6, Z = 12 } },
 			Windows = {},
 			Doors = {},
 			Functions = { "water_production" },
@@ -447,16 +422,16 @@ Config.Shelter = {
 		},
 	},
 
-	-- Legacy/named infrastructure upgrades (now executed through the Construction Project system!)
+	-- Legacy/named infrastructure upgrades (now routed to centralized base_storage)
 	Upgrades = {
 		general_storage_expansion = {
 			Id = "general_storage_expansion",
-			DisplayName = "General Storage Expansion",
-			Description = "Reinforces the General Storage Crate (+4 slots per level). Preserves reusable tool.",
-			TargetRoomId = "kitchen",
-			TargetContainerId = "general_crate",
+			DisplayName = "Base Storage Expansion",
+			Description = "Expands the Shelter Base Storage (+8 slots per level). Preserves reusable tool.",
+			TargetRoomId = "storage_room",
+			TargetContainerId = "base_storage",
 			MaxLevel = 2,
-			CapacityBonusPerLevel = 4,
+			CapacityBonusPerLevel = 8,
 			LaborCost = 2,
 			FutureLaborCost = 2,
 			Levels = {
@@ -663,10 +638,11 @@ Config.Survival = {
 	WaterStaminaRestoreAmount = 30,
 }
 
--- Version 0.7.0: Functional Physical Stamina (completely independent of daily labor Energy)
+-- Version 0.7.1: Grounded Shelter Movement & Physical Stamina (independent of daily labor Energy)
+-- Owner-requested ~40% lower WalkSpeed (16 -> 9.6) and ~45% lower SprintSpeed (23 -> 12.65); revisit on larger 3-floor house.
 Config.Stamina = {
-	WalkSpeed = 16,
-	SprintSpeed = 23,
+	WalkSpeed = 9.6,
+	SprintSpeed = 12.65,
 	SprintDrainPerSecond = 18,
 	RecoveryPerSecond = 12,
 	ExhaustionRecoveryThreshold = 20,
@@ -674,6 +650,7 @@ Config.Stamina = {
 
 Config.Phases = {
 	DayZero = "DayZero",
+	DawnRation = "DawnRation",
 	Day = "Day",
 	Sunset = "Sunset",
 	Night = "Night",
@@ -682,6 +659,7 @@ Config.Phases = {
 
 Config.PhaseDurations = {
 	DayZero = 60,
+	DawnRation = 60,
 	Day = 150,
 	Sunset = 45,
 	Night = 120,
@@ -689,9 +667,18 @@ Config.PhaseDurations = {
 
 Config.DevPhaseDurations = {
 	DayZero = 20,
+	DawnRation = 20,
 	Day = 24,
 	Sunset = 10,
 	Night = 30,
+}
+
+-- Version 0.7.1: Mandatory Host-Controlled Dawn Ration Distribution
+Config.Rationing = {
+	FallbackTimeoutSeconds = 60,
+	DevFallbackTimeoutSeconds = 20,
+	FallbackPolicy = "SuggestAll", -- "SuggestAll" (greedy deprived-first) | "ConfirmCurrentDraft"
+	AllowManualOutsideDawn = false,
 }
 
 Config.DefaultDevFastMode = false
@@ -737,20 +724,20 @@ Config.Trading = {
 	Offers = {
 		{
 			OfferId = "barter_choc_food",
-			DisplayName = "Chocolate -> 2x Canned Beans",
+			DisplayName = "Chocolate -> 1x Canned Beans (2F)",
 			GiveItemId = "chocolate_bar",
 			GiveQuantity = 1,
 			ReceiveItemId = "canned_beans",
-			ReceiveQuantity = 2,
+			ReceiveQuantity = 1,
 			MaxStock = 2,
 		},
 		{
 			OfferId = "barter_choc_water",
-			DisplayName = "Chocolate -> 2x Water Bottle",
+			DisplayName = "Chocolate -> 1x Water Bottle (2W)",
 			GiveItemId = "chocolate_bar",
 			GiveQuantity = 1,
 			ReceiveItemId = "water_bottle",
-			ReceiveQuantity = 2,
+			ReceiveQuantity = 1,
 			MaxStock = 2,
 		},
 		{

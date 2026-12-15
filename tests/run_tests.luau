@@ -20,6 +20,8 @@ local MatchStateLogic = require("../src/shared/MatchStateLogic")
 local ProductionLogic = require("../src/shared/ProductionLogic")
 local ExpeditionLogic = require("../src/shared/ExpeditionLogic")
 local TradeLogic = require("../src/shared/TradeLogic")
+local RationLogic = require("../src/shared/RationLogic")
+local DoorWindowLogic = require("../src/shared/DoorWindowLogic")
 
 local passed = 0
 local failed = 0
@@ -123,17 +125,20 @@ end)
 
 -- 3. Shelter Containers, Category Restrictions, Item Identity & Derived Totals
 runTest("Shelter containers preserve actual items, enforce category restrictions, and derive totals", function()
-	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, {
+		{ Id = "base_storage", DisplayName = "Base Storage", RoomId = "storage_room", Capacity = 48, AllowedCategories = nil },
+		{ Id = "food_cabinet", DisplayName = "Food Cabinet", RoomId = "kitchen", Capacity = 12, AllowedCategories = { "Food" } },
+	})
 
-	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_1", "canned_beans", 2, ItemCatalog) -- 2 Food units
-	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_2", "emergency_ration", 1, ItemCatalog) -- 2 Food units
-	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_3", "water_bottle", 3, ItemCatalog) -- 3 Water units
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_1", "canned_beans", 2, ItemCatalog) -- 4 Food portions (2x2)
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_2", "emergency_ration", 1, ItemCatalog) -- 3 Food portions
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_3", "water_bottle", 3, ItemCatalog) -- 6 Water portions (3x2)
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_4", "toolbox", 1, ItemCatalog) -- 1 Tool
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_5", "chocolate_bar", 2, ItemCatalog) -- 2 Luxury
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "p1_6", "wood_planks", 2, ItemCatalog) -- 2 Materials
 
 	local bp = InventoryLogic.EnsurePlayer(inv, "p1")
-	-- Attempt depositing toolbox into food_cabinet -> must be rejected
+	-- Attempt depositing toolbox into restricted food_cabinet -> must be rejected
 	local toolboxEntryId = ""
 	for _, e in ipairs(bp.Entries) do
 		if e.ItemId == "toolbox" then
@@ -141,24 +146,20 @@ runTest("Shelter containers preserve actual items, enforce category restrictions
 		end
 	end
 	local okWrongCat = InventoryLogic.TransferBackpackToContainer(inv, "p1", "food_cabinet", toolboxEntryId, 1, ItemCatalog)
-	assertEq(okWrongCat, false, "toolbox rejected from food_cabinet")
+	assertEq(okWrongCat, false, "toolbox rejected from restricted food_cabinet")
 
-	-- Deposit Food into food_cabinet, Water into water_container, Tools/Materials into tool_storage, Luxury into general_crate
+	-- Deposit Food into food_cabinet and remaining items into centralized base_storage
 	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "food_cabinet", ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "water_container", ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "tool_storage", ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "general_crate", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "base_storage", ItemCatalog)
 
-	assertEq(InventoryLogic.GetBackpackUsedSlots(inv, "p1", ItemCatalog), 0, "all items deposited into matching containers")
-	assertEq(#inv.Containers.food_cabinet.Entries, 2, "food_cabinet retains 2 distinct item stacks")
-	assertEq(#inv.Containers.water_container.Entries, 1, "water_container retains water_bottle stack")
-	assertEq(#inv.Containers.tool_storage.Entries, 2, "tool_storage retains toolbox + wood_planks")
-	assertEq(#inv.Containers.general_crate.Entries, 1, "general_crate retains chocolate_bar stack")
+	assertEq(InventoryLogic.GetBackpackUsedSlots(inv, "p1", ItemCatalog), 0, "all items deposited")
+	assertEq(#inv.Containers.food_cabinet.Entries, 2, "food_cabinet retains 2 distinct food stacks")
+	assertEq(#inv.Containers.base_storage.Entries, 4, "base_storage retains remaining 4 stacks")
 
-	-- Verify derived ShelterOverview matches exact stored items
+	-- Verify derived ShelterOverview matches exact stored items & 2-portion values
 	local overview = InventoryLogic.GetShelterOverview(inv, ItemCatalog)
-	assertEq(overview.TotalByCategory.Food, 4, "derived Food = 4 (2 beans + 2 from emergency_ration)")
-	assertEq(overview.TotalByCategory.Water, 3, "derived Water = 3")
+	assertEq(overview.TotalByCategory.Food, 7, "derived Food = 7 (2x2 beans + 3 from emergency_ration)")
+	assertEq(overview.TotalByCategory.Water, 6, "derived Water = 6 (3x2 water_bottle)")
 	assertEq(overview.TotalByCategory.Tools, 1, "derived Tools = 1")
 	assertEq(overview.TotalByCategory.Luxury, 2, "derived Luxury = 2")
 	assertEq(overview.TotalByCategory.Materials, 2, "derived Materials = 2")
@@ -167,32 +168,28 @@ end)
 
 -- 4. Partial Withdrawals, Container->Container, Player->Player & Atomic Failure
 runTest("Partial withdrawal, container-to-container, player-to-player transfers and failure consistency", function()
-	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, {
+		{ Id = "base_storage", DisplayName = "Base Storage", RoomId = "storage_room", Capacity = 48, AllowedCategories = nil },
+		{ Id = "aux_storage", DisplayName = "Aux Storage", RoomId = "kitchen", Capacity = 12, AllowedCategories = nil },
+	})
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "w1", "water_bottle", 3, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "water_container", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "base_storage", ItemCatalog)
 
-	local waterEntry = inv.Containers.water_container.Entries[1]
+	local waterEntry = inv.Containers.base_storage.Entries[1]
 
-	-- Partial container -> container transfer (1 of 3 water_bottle to refrigerator)
-	local okMove = InventoryLogic.TransferContainerToContainer(
-		inv,
-		"water_container",
-		"refrigerator",
-		waterEntry.EntryId,
-		1,
-		ItemCatalog
-	)
-	assertEq(okMove, true, "moved 1 water_bottle to refrigerator")
-	assertEq(inv.Containers.water_container.Entries[1].Quantity, 2, "2 left in water_container")
-	assertEq(inv.Containers.refrigerator.Entries[1].Quantity, 1, "1 now in refrigerator")
+	-- Partial container -> container transfer (existing InventoryLogic API preserved)
+	local okMove = InventoryLogic.TransferContainerToContainer(inv, "base_storage", "aux_storage", waterEntry.EntryId, 1, ItemCatalog)
+	assertEq(okMove, true, "moved 1 water_bottle to aux_storage")
+	assertEq(inv.Containers.base_storage.Entries[1].Quantity, 2, "2 left in base_storage")
+	assertEq(inv.Containers.aux_storage.Entries[1].Quantity, 1, "1 now in aux_storage")
 
 	-- Failed over-quantity withdrawal leaves both unchanged
-	local okTooMany = InventoryLogic.TransferContainerToBackpack(inv, "p1", "water_container", waterEntry.EntryId, 5, ItemCatalog)
+	local okTooMany = InventoryLogic.TransferContainerToBackpack(inv, "p1", "base_storage", waterEntry.EntryId, 5, ItemCatalog)
 	assertEq(okTooMany, false, "over-quantity withdrawal rejected")
-	assertEq(inv.Containers.water_container.Entries[1].Quantity, 2, "source unchanged after failed withdraw")
+	assertEq(inv.Containers.base_storage.Entries[1].Quantity, 2, "source unchanged after failed withdraw")
 
 	-- Partial withdraw 1 to p1, then Player -> Player transfer to p2
-	assertEq(InventoryLogic.TransferContainerToBackpack(inv, "p1", "water_container", waterEntry.EntryId, 1, ItemCatalog), true, "p1 withdrew 1")
+	assertEq(InventoryLogic.TransferContainerToBackpack(inv, "p1", "base_storage", waterEntry.EntryId, 1, ItemCatalog), true, "p1 withdrew 1")
 	local p1Entry = InventoryLogic.EnsurePlayer(inv, "p1").Entries[1]
 	assertEq(InventoryLogic.TransferPlayerToPlayer(inv, "p1", "p2", p1Entry.EntryId, 1, ItemCatalog), true, "p1 gave 1 to p2")
 	assertEq(InventoryLogic.GetBackpackUsedSlots(inv, "p1", ItemCatalog), 0, "p1 backpack empty")
@@ -202,32 +199,32 @@ end)
 -- 5. Portion-Preserving Food & Water Consumption
 runTest("Consuming 1 ration from multi-portion items preserves remaining portions across storage and transfers", function()
 	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
-	InventoryLogic.TryPickupWorldItem(inv, "p1", "er1", "emergency_ration", 1, ItemCatalog) -- 2 Food units
-	InventoryLogic.TryPickupWorldItem(inv, "p1", "wg1", "water_gallon", 1, ItemCatalog) -- 2 Water units
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "refrigerator", ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "cb1", "canned_beans", 1, ItemCatalog) -- 2 Food portions
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "wb1", "water_bottle", 1, ItemCatalog) -- 2 Water portions
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "base_storage", ItemCatalog)
 
-	local foodEntry = inv.Containers.refrigerator.Entries[1]
-	local waterEntry = inv.Containers.refrigerator.Entries[2]
+	local foodEntry = inv.Containers.base_storage.Entries[1]
+	local waterEntry = inv.Containers.base_storage.Entries[2]
 
-	-- Consume 1 food portion from emergency_ration
-	local okEat = InventoryLogic.ConsumeItemPortion(inv, "Container", "refrigerator", foodEntry.EntryId, "Food", ItemCatalog)
-	assertEq(okEat, true, "eat 1 portion of emergency_ration")
-	assertEq(foodEntry.Quantity, 1, "emergency_ration still present")
+	-- Consume 1 food portion from standard 2-portion canned_beans
+	local okEat = InventoryLogic.ConsumeItemPortion(inv, "Container", "base_storage", foodEntry.EntryId, "Food", ItemCatalog)
+	assertEq(okEat, true, "eat 1 portion of canned_beans")
+	assertEq(foodEntry.Quantity, 1, "canned_beans still present")
 	assertEq(foodEntry.TopPortions, 1, "1 unused food portion preserved")
 
-	-- Consume 1 water portion from water_gallon
-	local okDrink = InventoryLogic.ConsumeItemPortion(inv, "Container", "refrigerator", waterEntry.EntryId, "Water", ItemCatalog)
-	assertEq(okDrink, true, "drink 1 portion of water_gallon")
+	-- Consume 1 water portion from standard 2-portion water_bottle
+	local okDrink = InventoryLogic.ConsumeItemPortion(inv, "Container", "base_storage", waterEntry.EntryId, "Water", ItemCatalog)
+	assertEq(okDrink, true, "drink 1 portion of water_bottle")
 	assertEq(waterEntry.TopPortions, 1, "1 unused water portion preserved")
 
 	local overview = InventoryLogic.GetShelterOverview(inv, ItemCatalog)
 	assertEq(overview.TotalByCategory.Food, 1, "derived Food = 1 remaining")
 	assertEq(overview.TotalByCategory.Water, 1, "derived Water = 1 remaining")
 
-	-- Withdraw opened emergency_ration to backpack and verify remaining portion is preserved
-	assertEq(InventoryLogic.TransferContainerToBackpack(inv, "p1", "refrigerator", foodEntry.EntryId, 1, ItemCatalog), true, "withdraw opened ration")
+	-- Withdraw opened canned_beans to backpack and verify remaining portion is preserved
+	assertEq(InventoryLogic.TransferContainerToBackpack(inv, "p1", "base_storage", foodEntry.EntryId, 1, ItemCatalog), true, "withdraw opened can")
 	local bpEntry = InventoryLogic.EnsurePlayer(inv, "p1").Entries[1]
-	assertEq(bpEntry.TopPortions, 1, "opened ration preserved TopPortions=1 in backpack")
+	assertEq(bpEntry.TopPortions, 1, "opened can preserved TopPortions=1 in backpack")
 
 	-- Consuming final portion removes the item cleanly
 	assertEq(InventoryLogic.ConsumeItemPortion(inv, "Backpack", "p1", bpEntry.EntryId, "Food", ItemCatalog), true, "consume final portion")
@@ -239,7 +236,7 @@ runTest("Reservations lock items from withdrawal/consumption, release cleanly, a
 	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "tb1", "toolbox", 1, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "wp1", "wood_planks", 3, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "tool_storage", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "base_storage", ItemCatalog)
 
 	local reqs = {
 		{ ItemId = "toolbox", Quantity = 1, Reusable = true },
@@ -259,11 +256,10 @@ runTest("Reservations lock items from withdrawal/consumption, release cleanly, a
 	assertEq(overview.ReservedByCategory.Materials, 2, "2 wood_planks reserved")
 
 	-- Reserved toolbox cannot be withdrawn
-	local toolboxEntry = inv.Containers.tool_storage.Entries[1]
-	local woodEntry = inv.Containers.tool_storage.Entries[2]
-	assertEq(InventoryLogic.TransferContainerToBackpack(inv, "p1", "tool_storage", toolboxEntry.EntryId, 1, ItemCatalog), false, "reserved toolbox blocked from withdraw")
-	-- Only 1 unreserved wood_plank can be withdrawn; attempting 2 must fail
-	assertEq(InventoryLogic.TransferContainerToBackpack(inv, "p1", "tool_storage", woodEntry.EntryId, 2, ItemCatalog), false, "reserved wood blocked from withdraw")
+	local toolboxEntry = inv.Containers.base_storage.Entries[1]
+	local woodEntry = inv.Containers.base_storage.Entries[2]
+	assertEq(InventoryLogic.TransferContainerToBackpack(inv, "p1", "base_storage", toolboxEntry.EntryId, 1, ItemCatalog), false, "reserved toolbox blocked from withdraw")
+	assertEq(InventoryLogic.TransferContainerToBackpack(inv, "p1", "base_storage", woodEntry.EntryId, 2, ItemCatalog), false, "reserved wood blocked from withdraw")
 
 	-- Release reservation -> toolbox becomes available again
 	assertEq(InventoryLogic.ReleaseReservation(inv, resId :: string), true, "release succeeds")
@@ -289,14 +285,14 @@ runTest("Concurrent 2-player access prevents duplicate pickup and duplicate cont
 	assertEq(p1Pick, true, "p1 wins world pickup")
 	assertEq(p2Pick, false, "p2 rejected on duplicate world pickup")
 
-	-- Deposit bat into weapon_storage, then both players attempt to withdraw it
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "weapon_storage", ItemCatalog)
-	local batEntry = inv.Containers.weapon_storage.Entries[1]
-	local p2Take = InventoryLogic.TransferContainerToBackpack(inv, "p2", "weapon_storage", batEntry.EntryId, 1, ItemCatalog)
-	local p1Take = InventoryLogic.TransferContainerToBackpack(inv, "p1", "weapon_storage", batEntry.EntryId, 1, ItemCatalog)
+	-- Deposit bat into base_storage, then both players attempt to withdraw it
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "base_storage", ItemCatalog)
+	local batEntry = inv.Containers.base_storage.Entries[1]
+	local p2Take = InventoryLogic.TransferContainerToBackpack(inv, "p2", "base_storage", batEntry.EntryId, 1, ItemCatalog)
+	local p1Take = InventoryLogic.TransferContainerToBackpack(inv, "p1", "base_storage", batEntry.EntryId, 1, ItemCatalog)
 	assertEq(p2Take, true, "p2 wins withdrawal")
 	assertEq(p1Take, false, "p1 rejected after item already withdrawn")
-	assertEq(#inv.Containers.weapon_storage.Entries, 0, "weapon_storage empty")
+	assertEq(#inv.Containers.base_storage.Entries, 0, "base_storage empty")
 	assertEq(InventoryLogic.GetBackpackUsedSlots(inv, "p2", ItemCatalog), 1, "p2 has 1 bat")
 	assertEq(InventoryLogic.GetBackpackUsedSlots(inv, "p1", ItemCatalog), 0, "p1 has 0 items")
 end)
@@ -322,14 +318,17 @@ end)
 
 runTest("MatchStateLogic phase cycle and clean Reset still hold", function()
 	local m = MatchStateLogic.New(Config, false)
-	assertEq(MatchStateLogic.Step(m, 60, Config).PhaseChangedTo, "Day", "DayZero -> Day")
+	local toDawn = MatchStateLogic.Step(m, 60, Config)
+	assertEq(toDawn.PhaseChangedTo, "DawnRation", "DayZero -> DawnRation")
+	assertEq(toDawn.DawnRationStarted, true, "DawnRationStarted fired")
+	assertEq(MatchStateLogic.CompleteDawnRation(m, Config), true, "DawnRation -> Day")
 	MatchStateLogic.InteractWindow(m, "living_room_window")
 	MatchStateLogic.InteractWindow(m, "living_room_window")
 	MatchStateLogic.InteractWindow(m, "bedroom_window")
 	assertEq(MatchStateLogic.Step(m, Config.PhaseDurations.Day, Config).PhaseChangedTo, "Sunset", "Day -> Sunset")
 	local toNight = MatchStateLogic.Step(m, Config.PhaseDurations.Sunset, Config)
 	assertEq(toNight.PhaseChangedTo, "Night", "Sunset -> Night")
-	assertEq(toNight.ResolveDailyBoundary, true, "daily boundary resolved once")
+	assertEq(toNight.ResolveDailyBoundary, false, "dusk does NOT double-resolve boundary (resolved at Dawn)")
 	MatchStateLogic.Reset(m, Config)
 	assertEq(m.Phase, "DayZero", "reset returns to DayZero")
 end)
@@ -352,17 +351,16 @@ runTest("Shelter orthogonal room state, night exposure gating, and container acc
 	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), true, "Damaged room still usable during Day")
 	assertTrue(ShelterLogic.GetRoomRepairRequirements(sh, "living_room", Config) ~= nil, "repair requirements exposed")
 
-	-- Night exposure on Living Room window makes Living Room and its tool_storage inaccessible when Horror Threats are enabled
+	-- Night exposure on Living Room window makes Living Room unavailable when Horror Threats are enabled
 	m.SupernaturalThreatsEnabled = true
 	MatchStateLogic.SetPhase(m, "Night", Config)
 	assertEq(ShelterLogic.IsRoomExposed(sh, "living_room", m), true, "living_room exposed at night")
 	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), false, "exposed room unavailable at night")
-	assertEq(ShelterLogic.IsContainerAccessible(sh, "tool_storage", m), false, "tool_storage gated by living_room exposure")
 
 	-- Covering Living Room window restores availability via single source of truth
 	MatchStateLogic.InteractWindow(m, "living_room_window") -- Open -> Closed
 	MatchStateLogic.InteractWindow(m, "living_room_window") -- Closed -> Covered
-	assertEq(ShelterLogic.IsContainerAccessible(sh, "tool_storage", m), true, "tool_storage accessible once window covered")
+	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), true, "living_room accessible once window covered")
 end)
 
 runTest("Unavailable room blocks container access & reservation commit without losing stored items", function()
@@ -371,42 +369,41 @@ runTest("Unavailable room blocks container access & reservation commit without l
 	local m = MatchStateLogic.New(Config, true)
 	MatchStateLogic.SetPhase(m, "Day", Config)
 
-	InventoryLogic.TryPickupWorldItem(inv, "p1", "f1", "canned_beans", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "f1", "canned_beans", 2, ItemCatalog) -- 4 Food portions
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "w1", "wood_planks", 2, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "food_cabinet", ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "general_crate", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "base_storage", ItemCatalog)
 
 	local filter = ShelterLogic.MakeContainerAccessFilter(sh, m)
 	local resOk, _, resId = InventoryLogic.ReserveResources(
 		inv,
-		"Kitchen Wood Task",
+		"Storage Wood Task",
 		{ { ItemId = "wood_planks", Quantity = 1, Reusable = false } },
 		ItemCatalog,
 		filter
 	)
-	assertEq(resOk, true, "reserved wood in general_crate")
+	assertEq(resOk, true, "reserved wood in base_storage")
 
-	-- Make Kitchen Unusable -> containers become inaccessible, items preserved, commit blocked
-	ShelterLogic.SetRoomCondition(sh, "kitchen", "Unusable")
+	-- Make storage_room Unusable -> base_storage becomes inaccessible, items preserved, commit blocked
+	ShelterLogic.SetRoomCondition(sh, "storage_room", "Unusable")
 	local ovBlocked = InventoryLogic.GetShelterOverview(inv, ItemCatalog, filter)
-	assertEq(ovBlocked.TotalByCategory.Food, 2, "Total Food still 2 (never deleted)")
-	assertEq(ovBlocked.AccessibleByCategory.Food, 0, "Accessible Food = 0 while kitchen unusable")
-	assertEq(ovBlocked.InaccessibleByCategory.Food, 2, "Inaccessible Food = 2")
+	assertEq(ovBlocked.TotalByCategory.Food, 4, "Total Food still 4 (never deleted)")
+	assertEq(ovBlocked.AccessibleByCategory.Food, 0, "Accessible Food = 0 while storage_room unusable")
+	assertEq(ovBlocked.InaccessibleByCategory.Food, 4, "Inaccessible Food = 4")
 	local cid = InventoryLogic.FindConsumableInShelter(inv, "Food", ItemCatalog, filter)
-	assertEq(cid, nil, "FindConsumableInShelter skips inaccessible kitchen")
+	assertEq(cid, nil, "FindConsumableInShelter skips inaccessible storage_room")
 	local commitBlocked = InventoryLogic.CommitReservation(inv, resId :: string, ItemCatalog, filter)
 	assertEq(commitBlocked, false, "CommitReservation rejected while room unavailable")
 
-	-- Restore Kitchen -> items and reservation commit work cleanly again
-	ShelterLogic.SetRoomCondition(sh, "kitchen", "Intact")
+	-- Restore storage_room -> items and reservation commit work cleanly again
+	ShelterLogic.SetRoomCondition(sh, "storage_room", "Intact")
 	local ovRestored = InventoryLogic.GetShelterOverview(inv, ItemCatalog, filter)
-	assertEq(ovRestored.AccessibleByCategory.Food, 2, "Food accessible again after restore")
+	assertEq(ovRestored.AccessibleByCategory.Food, 4, "Food accessible again after restore")
 	assertEq(ovRestored.InaccessibleByCategory.Food, 0, "Inaccessible Food = 0")
 	assertEq(InventoryLogic.CommitReservation(inv, resId :: string, ItemCatalog, filter), true, "commit succeeds after restore")
 
 	-- Capacity reduction never destroys overflow items
-	InventoryLogic.SetContainerCapacity(inv, "food_cabinet", 1)
-	assertEq(#inv.Containers.food_cabinet.Entries, 1, "existing entry preserved on capacity reduction")
+	InventoryLogic.SetContainerCapacity(inv, "base_storage", 1)
+	assertEq(#inv.Containers.base_storage.Entries, 2, "existing entries preserved on capacity reduction")
 end)
 
 runTest("Occupancy calculation supports solo companion baseline and expansion via unlocked rooms", function()
@@ -443,17 +440,17 @@ runTest("Host authority, deterministic succession, storage upgrade (material sin
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "wp1", "wood_planks", 1, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "nb1", "nails_box", 1, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "p1", "tb1", "toolbox", 1, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "tool_storage", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "p1", "base_storage", ItemCatalog)
 
 	-- Non-host rejected
 	local nonHostOk = ShelterLogic.ApplyUpgrade(sh, InventoryLogic, inv, "general_storage_expansion", "p2", ItemCatalog, Config, m)
 	assertEq(nonHostOk, false, "non-host rejected from structural upgrade")
 
-	-- Host applies General Storage Expansion Lv1
-	local baseCap = inv.Containers.general_crate.Capacity
+	-- Host applies Base Storage Expansion Lv1
+	local baseCap = inv.Containers.base_storage.Capacity
 	local upgOk = ShelterLogic.ApplyUpgrade(sh, InventoryLogic, inv, "general_storage_expansion", "p1", ItemCatalog, Config, m)
 	assertEq(upgOk, true, "host upgrade Lv1 succeeds")
-	assertEq(inv.Containers.general_crate.Capacity, baseCap + 4, "general_crate capacity increased by +4")
+	assertEq(inv.Containers.base_storage.Capacity, baseCap + 8, "base_storage capacity increased by +8")
 
 	-- Verify materials consumed and reusable toolbox preserved!
 	local ov = InventoryLogic.GetShelterOverview(inv, ItemCatalog, ShelterLogic.MakeContainerAccessFilter(sh, m))
@@ -472,7 +469,7 @@ runTest("Host authority, deterministic succession, storage upgrade (material sin
 	ShelterLogic.Reset(sh, Config)
 	InventoryLogic.Reset(inv)
 	assertEq(sh.UpgradeLevels.general_storage_expansion, 0, "upgrade level reset to 0")
-	assertEq(inv.Containers.general_crate.Capacity, baseCap, "general_crate capacity reset to base")
+	assertEq(inv.Containers.base_storage.Capacity, baseCap, "base_storage capacity reset to base")
 end)
 
 -- 10. Version 0.4.0 Survivors, Energy, Labor, Professions & Recruitment Tests
@@ -524,16 +521,16 @@ runTest("Labor-integrated upgrades spend Energy, reject insufficient Energy atom
 	InventoryLogic.TryPickupWorldItem(inv, "101", "nb1", "nails_box", 2, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "ms1", "metal_scrap", 2, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "tb1", "toolbox", 1, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "tool_storage", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
 
-	-- Companion performs General Storage Expansion Lv1 (2E)
+	-- Companion performs Base Storage Expansion Lv1 (2E)
 	local upg1Ok = ShelterLogic.ApplyUpgrade(
 		sh, InventoryLogic, inv, "general_storage_expansion", "101", ItemCatalog, Config, m,
 		SurvivorRegistry, reg, { compId }
 	)
 	assertEq(upg1Ok, true, "NPC completes storage expansion Lv1")
 	assertEq((comp :: any).RemainingEnergy, 2, "companion spent 2E (4 -> 2)")
-	assertEq(inv.Containers.general_crate.Capacity, 20, "general_crate expanded 16 -> 20")
+	assertEq(inv.Containers.base_storage.Capacity, 56, "base_storage expanded 48 -> 56")
 
 	-- Attempt Blocked Room Unlock (3E) with ONLY companion (2E left) -> must fail WITHOUT consuming materials!
 	local matBeforeFail = InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Materials
@@ -566,7 +563,7 @@ runTest("Labor-integrated upgrades spend Energy, reject insufficient Energy atom
 	)
 	assertEq(upg2Ok, true, "Carpenter completes Lv2 with 1E discount")
 	assertEq((sam :: any).RemainingEnergy, 1, "Sam spent only 1E (2 -> 1)")
-	assertEq(inv.Containers.general_crate.Capacity, 24, "general_crate expanded 20 -> 24")
+	assertEq(inv.Containers.base_storage.Capacity, 64, "base_storage expanded 56 -> 64")
 
 	-- Second recruitment rejected because NPC capacity (2/2) is now full
 	SurvivorRegistry.SpawnCandidate(reg, 1, Config)
@@ -638,22 +635,24 @@ runTest("Three-floor room registry, Lv 0-3 progression orthogonal to Condition, 
 	InventoryLogic.TryPickupWorldItem(inv, "101", "ms1", "metal_scrap", 4, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "tb1", "toolbox", 1, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "hm1", "hammer", 1, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "tool_storage", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
 
-	-- Unlock Pantry (Lv 0 -> 1, 3E)
+	-- Unlock Pantry (Lv 0 -> 1, 3E) -> expands base_storage by +8
+	local baseBeforePantry = inv.Containers.base_storage.Capacity
 	local pOk, _, p1 = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "pantry", "101", ItemCatalog, Config, m)
 	assertEq(pOk, true, "start pantry unlock project")
 	assertEq(ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (p1 :: any).ProjectId, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg), true, "complete pantry Lv 1")
 	assertEq(sh.Rooms.pantry.Level, 1, "pantry is now Lv 1")
 	assertEq(sh.Rooms.pantry.IsUnlocked, true, "pantry unlocked")
+	assertEq(inv.Containers.base_storage.Capacity, baseBeforePantry + 8, "pantry Lv1 expanded base_storage +8")
 
-	-- Upgrade Pantry Lv 1 -> Lv 2 (4E, renew Energy at Dawn Day 2)
+	-- Upgrade Pantry Lv 1 -> Lv 2 (4E, renew Energy at Dawn Day 2) -> expands base_storage by +6
 	SurvivorRegistry.RenewDailyEnergyAtDawn(reg, 2, Config)
 	local p2Ok, _, p2 = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "pantry", "101", ItemCatalog, Config, m)
 	assertEq(p2Ok, true, "start pantry Lv 2")
 	assertEq(ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (p2 :: any).ProjectId, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg), true, "complete pantry Lv 2")
 	assertEq(sh.Rooms.pantry.Level, 2, "pantry is now Lv 2")
-	assertEq(inv.Containers.pantry_shelves.Capacity, 12, "pantry_shelves expanded 8 -> 12")
+	assertEq(inv.Containers.base_storage.Capacity, baseBeforePantry + 14, "pantry Lv2 expanded base_storage +6")
 
 	-- Damage Pantry -> Level 2 must be preserved while Condition is Damaged/Unusable
 	ShelterLogic.SetRoomCondition(sh, "pantry", "Unusable")
@@ -691,7 +690,7 @@ runTest("Multi-day construction projects, Dusk/Dawn Energy separation, concurren
 	InventoryLogic.TryPickupWorldItem(inv, "101", "ms1", "metal_scrap", 1, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "nb1", "nails_box", 1, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "tb1", "toolbox", 1, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "tool_storage", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
 
 	local okStart, _, proj = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "workshop", "101", ItemCatalog, Config, m)
 	assertEq(okStart, true, "started multi-day workshop project (5E)")
@@ -721,15 +720,15 @@ runTest("Multi-day construction projects, Dusk/Dawn Energy separation, concurren
 	assertEq(human.RemainingEnergy, 4, "human has 4E at Dawn Day 2")
 	assertEq(SurvivorRegistry.RenewDailyEnergyAtDawn(reg, 2, Config), false, "second Dawn call on Day 2 is no-op")
 
-	-- Make living_room Unusable -> tool_storage becomes inaccessible -> project pauses safely without deleting items
-	ShelterLogic.SetRoomCondition(sh, "living_room", "Unusable")
+	-- Make storage_room Unusable -> base_storage becomes inaccessible -> project pauses safely without deleting items
+	ShelterLogic.SetRoomCondition(sh, "storage_room", "Unusable")
 	local pausedOk = ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, pid, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg)
 	assertEq(pausedOk, false, "progress blocked while reserved container room is unavailable")
 	assertEq((proj :: any).Status, "Paused", "project status set to Paused")
 	assertEq(human.RemainingEnergy, 4, "no Energy spent on paused project")
 
-	-- Restore living_room -> finish remaining 1E -> workshop unlocked, materials consumed ONCE, toolbox preserved
-	ShelterLogic.SetRoomCondition(sh, "living_room", "Intact")
+	-- Restore storage_room -> finish remaining 1E -> workshop unlocked, materials consumed ONCE, toolbox preserved
+	ShelterLogic.SetRoomCondition(sh, "storage_room", "Intact")
 	local c2Ok = ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, pid, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg)
 	assertEq(c2Ok, true, "Day 2 final 1E completes workshop")
 	assertEq((proj :: any).Status, "Completed", "project Completed")
@@ -742,7 +741,7 @@ runTest("Multi-day construction projects, Dusk/Dawn Energy separation, concurren
 	-- Cancellation releases reserved materials and does NOT refund spent Energy
 	InventoryLogic.TryPickupWorldItem(inv, "101", "w2", "wood_planks", 2, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "ms2", "metal_scrap", 1, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "tool_storage", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
 	local cStart, _, cProj = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "RoomUpgrade", "garage", "101", ItemCatalog, Config, m)
 	assertEq(cStart, true, "start garage project (4E -> 3E with Workshop)")
 	ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (cProj :: any).ProjectId, { human.SurvivorId }, 2, ItemCatalog, Config, m, SurvivorRegistry, reg)
@@ -763,19 +762,18 @@ runTest("Renewable Food (Garden) and Water (Water Collector) production integrat
 	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
 	local human = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
 
-	-- Supply seeds, water, and unlock Garden Lv 1 + Water Collector Lv 1
+	-- Supply seeds, water (1 water_bottle = 2 Water portions), and unlock Garden Lv 1 + Water Collector Lv 1
 	ShelterLogic.UnlockRoom(sh, "garden_area")
 	ShelterLogic.UnlockRoom(sh, "water_collection_area")
 	InventoryLogic.TryPickupWorldItem(inv, "101", "sp1", "seed_packet", 2, ItemCatalog)
-	InventoryLogic.TryPickupWorldItem(inv, "101", "wb1", "water_bottle", 2, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "general_crate", ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "water_container", ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "wb1", "water_bottle", 1, ItemCatalog) -- 2 Water portions!
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
 
-	-- Plant Garden Plot 1 (consumes 1 seed_packet, 1 water, 1E)
+	-- Plant Garden Plot 1 (consumes 1 seed_packet, 1 water portion, 1E)
 	local plantOk, _, plot1 = ProductionLogic.PlantGardenPlot(prod, sh, ShelterLogic, InventoryLogic, inv, SurvivorRegistry, reg, { human.SurvivorId }, ItemCatalog, Config, m)
 	assertEq(plantOk, true, "planted Garden Plot 1")
 	assertEq(human.RemainingEnergy, 3, "planting spent 1E")
-	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Water, 1, "planting consumed 1 water")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Water, 1, "planting consumed 1 water portion (1 left)")
 
 	-- Advance Day 2 (Dawn): Garden grows 1/2, Water Collector gathers 2 water
 	local day2Summary = ProductionLogic.AdvanceDayAtDawn(prod, 2, sh, ShelterLogic, Config, m)
@@ -787,24 +785,24 @@ runTest("Renewable Food (Garden) and Water (Water Collector) production integrat
 	assertEq((plot1 :: any).Status, "Ready", "Garden Plot 1 ready on Day 3")
 	assertEq(prod.WaterCollector.StoredWater, 4, "Water Collector capped at 4")
 
-	-- Harvest Garden Plot 1 into food_cabinet -> produces 2 fresh_vegetables (2 Food portions)
-	local harvOk, _, yieldCount = ProductionLogic.HarvestGardenPlot(prod, (plot1 :: any).PlotId, "food_cabinet", sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
+	-- Harvest Garden Plot 1 into base_storage -> produces 2 fresh_vegetables (2 Food portions)
+	local harvOk, _, yieldCount = ProductionLogic.HarvestGardenPlot(prod, (plot1 :: any).PlotId, "base_storage", sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
 	assertEq(harvOk, true, "harvested Garden Plot 1")
 	assertEq(yieldCount, 2, "base Lv1 yield = 2 fresh_vegetables")
-	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 2, "2 fresh_vegetables = 2 Food units")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 2, "2 fresh_vegetables = 2 Food portions")
 
 	-- Consume produced fresh_vegetables via existing InventoryLogic + SurvivalLogic
 	local cid, eid = InventoryLogic.FindConsumableInShelter(inv, "Food", ItemCatalog)
-	assertTrue(cid == "food_cabinet" and eid ~= nil, "found fresh_vegetables in food_cabinet")
+	assertTrue(cid == "base_storage" and eid ~= nil, "found fresh_vegetables in base_storage")
 	assertEq(InventoryLogic.ConsumeItemPortion(inv, "Container", cid :: string, eid :: string, "Food", ItemCatalog), true, "consumed 1 portion of fresh_vegetables")
-	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 1, "1 Food portion remains (unused portion preserved)")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 1, "1 Food portion remains")
 
-	-- Collect Water from Water Collector into water_container (4 collected_water)
-	local colOk, _, collected = ProductionLogic.CollectWaterToContainer(prod, "water_container", 4, sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
-	assertEq(colOk, true, "transferred 4 collected_water to water_container")
+	-- Collect Water from Water Collector into base_storage (4 collected_water)
+	local colOk, _, collected = ProductionLogic.CollectWaterToContainer(prod, "base_storage", 4, sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
+	assertEq(colOk, true, "transferred 4 collected_water to base_storage")
 	assertEq(collected, 4, "collected 4 units")
 	assertEq(prod.WaterCollector.StoredWater, 0, "collector emptied")
-	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Water, 5, "1 existing + 4 collected_water = 5 Water units")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Water, 5, "1 existing + 4 collected_water = 5 Water portions")
 
 	-- Test Farmer +1 yield bonus on planting -> harvesting
 	local farmer = SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "FarmerP2", Config, 3)
@@ -814,7 +812,7 @@ runTest("Renewable Food (Garden) and Water (Water Collector) production integrat
 	assertEq((plot2 :: any).HasFarmerBonus, true, "Plot 2 tagged with Farmer bonus")
 	ProductionLogic.AdvanceDayAtDawn(prod, 4, sh, ShelterLogic, Config, m)
 	ProductionLogic.AdvanceDayAtDawn(prod, 5, sh, ShelterLogic, Config, m)
-	local fHarvOk, _, fYield = ProductionLogic.HarvestGardenPlot(prod, (plot2 :: any).PlotId, "food_cabinet", sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
+	local fHarvOk, _, fYield = ProductionLogic.HarvestGardenPlot(prod, (plot2 :: any).PlotId, "base_storage", sh, ShelterLogic, InventoryLogic, inv, ItemCatalog, Config, m)
 	assertEq(fHarvOk, true, "Farmer harvested Plot 2")
 	assertEq(fYield, 3, "Farmer bonus yields 3 fresh_vegetables")
 end)
@@ -825,15 +823,17 @@ runTest("Natural 3-day & 7-day multi-day progression in Sandbox mode (no superna
 	assertEq(m.SupernaturalThreatsEnabled, false, "supernatural threats disabled by default in 0.6.0 Sandbox")
 	assertEq(m.TargetDays, 3, "ThreeDay mode targets 3 days")
 
-	-- DayZero -> Day 1
-	assertEq(MatchStateLogic.Step(m, 30, Config).PhaseChangedTo, "Day", "DayZero -> Day 1")
+	-- DayZero -> DawnRation (Day 1) -> Day 1
+	local toDawn1 = MatchStateLogic.Step(m, 30, Config)
+	assertEq(toDawn1.PhaseChangedTo, "DawnRation", "DayZero -> DawnRation Day 1")
 	assertEq(m.DayNumber, 1, "Day 1")
+	MatchStateLogic.CompleteDawnRation(m, Config)
 
-	-- Day 1 -> Sunset -> Night 1 -> Natural Dawn Day 2 (NO AdvanceDevDay!)
+	-- Day 1 -> Sunset -> Night 1 -> Natural DawnRation Day 2
 	assertEq(MatchStateLogic.Step(m, 40, Config).PhaseChangedTo, "Sunset", "Day 1 -> Sunset")
 	local dusk1 = MatchStateLogic.Step(m, 20, Config)
 	assertEq(dusk1.PhaseChangedTo, "Night", "Sunset -> Night 1")
-	assertEq(dusk1.ResolveDailyBoundary, true, "Day 1 boundary resolved once")
+	assertEq(dusk1.ResolveDailyBoundary, false, "dusk does NOT double-resolve boundary")
 
 	-- Night 1 in Sandbox mode: open windows MUST NOT trigger threats or defeat
 	local midNight = MatchStateLogic.Step(m, 3, Config)
@@ -842,15 +842,18 @@ runTest("Natural 3-day & 7-day multi-day progression in Sandbox mode (no superna
 
 	local dawn2 = MatchStateLogic.Step(m, 10, Config)
 	assertEq(dawn2.DawnStarted, true, "Night 1 -> natural Dawn Day 2")
+	assertEq(dawn2.DawnRationStarted, true, "DawnRation started for Day 2")
 	assertEq(dawn2.NewDayNumber, 2, "DayNumber incremented to 2")
-	assertEq(m.Phase, "Day", "returned to Day phase")
+	assertEq(m.Phase, "DawnRation", "entered DawnRation phase")
+	MatchStateLogic.CompleteDawnRation(m, Config)
 
-	-- Day 2 -> Night 2 -> Dawn Day 3 -> Night 3 -> Victory!
+	-- Day 2 -> Night 2 -> DawnRation Day 3 -> Day 3 -> Night 3 -> Victory!
 	MatchStateLogic.Step(m, 40, Config) -- Sunset 2
 	MatchStateLogic.Step(m, 20, Config) -- Night 2
 	local dawn3 = MatchStateLogic.Step(m, 10, Config)
 	assertEq(dawn3.DawnStarted, true, "Night 2 -> natural Dawn Day 3")
 	assertEq(m.DayNumber, 3, "Day 3")
+	MatchStateLogic.CompleteDawnRation(m, Config)
 
 	MatchStateLogic.Step(m, 40, Config) -- Sunset 3
 	MatchStateLogic.Step(m, 20, Config) -- Night 3
@@ -872,11 +875,11 @@ runTest("Simplified Auto-Rationing allocates independently, avoids double-feedin
 	local h1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
 	local _, comp = SurvivorRegistry.LockMatchComposition(reg, 1, Config)
 
-	-- Supply only 1 Food and 2 Water (1 reserved Water -> only 1 accessible unreserved Water!)
+	-- Supply 1 Food can (2 portions) and 1 Water item (1 collected_water + 1 reserved water_bottle -> only 1 unreserved Water portion!)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "f1", "canned_beans", 1, ItemCatalog)
-	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "water_bottle", 2, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "food_cabinet", ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "water_container", ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "collected_water", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w2", "water_bottle", 1, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
 	InventoryLogic.ReserveResources(inv, "Reserved Water", { { ItemId = "water_bottle", Quantity = 1, Reusable = false } }, ItemCatalog)
 
 	-- Pre-feed Host manually -> AutoRation must NOT double-charge Host!
@@ -939,15 +942,15 @@ runTest("Basic Barter Trading exchanges Luxury for finite supplies, respects res
 	local m = MatchStateLogic.New(Config, true, "ThreeDay")
 	MatchStateLogic.SetPhase(m, "Day", Config)
 
-	-- Store 2 chocolate_bar in general_crate, reserve 1 of them
+	-- Store 2 chocolate_bar in base_storage, reserve 1 of them
 	InventoryLogic.TryPickupWorldItem(inv, "101", "c1", "chocolate_bar", 2, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "general_crate", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
 	InventoryLogic.ReserveResources(inv, "Keep Choc", { { ItemId = "chocolate_bar", Quantity = 1, Reusable = false } }, ItemCatalog)
 
-	-- Trade 1 unreserved chocolate_bar -> 2 canned_beans (succeeds)
+	-- Trade 1 unreserved chocolate_bar -> 1 canned_beans (2 Food portions)
 	local ok1 = TradeLogic.ExecuteTrade(tr, "barter_choc_food", InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
-	assertEq(ok1, true, "bartered 1 unreserved chocolate_bar for 2 canned_beans")
-	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 2, "2 canned_beans stored in shelter")
+	assertEq(ok1, true, "bartered 1 unreserved chocolate_bar for 1 canned_beans (2F)")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 2, "1 canned_beans = 2 Food portions stored in base_storage")
 	assertEq(tr.RemainingStock.barter_choc_food, 1, "finite stock decremented 2 -> 1")
 
 	-- Second trade must fail because the remaining chocolate_bar is reserved!
@@ -1004,8 +1007,7 @@ runTest("0.7.0 correctness: auto-ration skips away/offline survivors and overdue
 
 	InventoryLogic.TryPickupWorldItem(inv, "101", "f1", "canned_beans", 2, ItemCatalog)
 	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "water_bottle", 2, ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "food_cabinet", ItemCatalog)
-	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "water_container", ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
 
 	-- Host departs on expedition -> AutoRation must feed ONLY Companion at Home (not Host away!)
 	ExpeditionLogic.DepartHuman(exp, reg, h1.SurvivorId, 1, Config)
@@ -1021,6 +1023,175 @@ runTest("0.7.0 correctness: auto-ration skips away/offline survivors and overdue
 	ExpeditionLogic.ResolveOverdueHumansAtDawn(exp, reg, 2, Config)
 	assertEq(h1.Survival.Health, 5, "overdue HP penalty never heals an injured survivor (<10 HP)")
 	assertEq(h1.Team, "Home", "overdue human returned to Home")
+end)
+
+-- 14. Version 0.7.1 Survival Experience Rework Acceptance & Failure-Case Tests
+runTest("0.7.1 Centralized base_storage & safe overflow policy on Day 0 / expedition return transfer", function()
+	local inv = InventoryLogic.New(Config.BackpackCapacity, {
+		{ Id = "base_storage", DisplayName = "Base Storage", RoomId = "storage_room", Capacity = 2, AllowedCategories = nil },
+	})
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "pk1", "canned_beans", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "pk2", "water_bottle", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "p1", "pk3", "toolbox", 1, ItemCatalog) -- 3rd slot overflows 2-slot base_storage
+
+	local res = InventoryLogic.TransferAllBackpackToBaseWithOverflow(inv, "p1", "base_storage", ItemCatalog)
+	assertEq(res.TransferredStacks, 2, "2 stacks transferred to base_storage")
+	assertEq(res.OverflowStacks, 1, "1 overflow stack kept safely in backpack")
+	assertEq(InventoryLogic.GetContainerUsedSlots(inv, "base_storage", ItemCatalog), 2, "base_storage full at 2/2")
+	assertEq(InventoryLogic.GetBackpackUsedSlots(inv, "p1", ItemCatalog), 1, "toolbox safely preserved in backpack (no loss)")
+end)
+
+runTest("0.7.1 Two-person Food/Water items allocate across 2 survivors and preserve unused portions", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local ration = RationLogic.New()
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	MatchStateLogic.SetPhase(m, "DawnRation", Config)
+	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
+
+	local h1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local _, comp = SurvivorRegistry.LockMatchComposition(reg, 1, Config)
+
+	-- Exactly 1 canned_beans (2F) and 1 water_bottle (2W) feed BOTH survivors!
+	InventoryLogic.TryPickupWorldItem(inv, "101", "cb1", "canned_beans", 1, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "wb1", "water_bottle", 1, ItemCatalog)
+	InventoryLogic.TransferAllBackpackToBaseWithOverflow(inv, "101", "base_storage", ItemCatalog)
+
+	local ovBefore = InventoryLogic.GetShelterOverview(inv, ItemCatalog)
+	assertEq(ovBefore.TotalByCategory.Food, 2, "1 canned_beans = 2 Food portions")
+	assertEq(ovBefore.TotalByCategory.Water, 2, "1 water_bottle = 2 Water portions")
+
+	RationLogic.BeginSession(ration, 1, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, m)
+	-- Assign Food to both (2F), Water to Host only (1W -> 1W unused must be preserved!)
+	RationLogic.UpdateDraft(ration, "101", h1.SurvivorId, "Food", true, ShelterLogic, sh, reg)
+	RationLogic.UpdateDraft(ration, "101", (comp :: any).SurvivorId, "Food", true, ShelterLogic, sh, reg)
+	RationLogic.UpdateDraft(ration, "101", h1.SurvivorId, "Water", true, ShelterLogic, sh, reg)
+	RationLogic.UpdateDraft(ration, "101", (comp :: any).SurvivorId, "Water", false, ShelterLogic, sh, reg)
+
+	local conf = RationLogic.ConfirmDistribution(ration, "101", false, SurvivorRegistry, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(conf.Success, true, "dawn ration confirmed")
+	assertEq(conf.FoodConsumed, 2, "consumed 2 Food portions from 1 can")
+	assertEq(conf.WaterConsumed, 1, "consumed 1 Water portion from 1 bottle")
+
+	local ovAfter = InventoryLogic.GetShelterOverview(inv, ItemCatalog)
+	assertEq(ovAfter.TotalByCategory.Food, 0, "canned_beans fully consumed across 2 survivors")
+	assertEq(ovAfter.TotalByCategory.Water, 1, "1 unused Water portion preserved on opened bottle")
+	assertEq(h1.MaxEnergy, 4, "fed & hydrated Host has 4E")
+	assertEq((comp :: any).MaxEnergy, 3, "thirsty Companion dropped to 3E immediately after Dawn Ration")
+end)
+
+runTest("0.7.1 Dawn Rationing authority, duplicate/insufficient/reserved guards, eligibility & timeout fallback", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local ration = RationLogic.New()
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	MatchStateLogic.SetPhase(m, "DawnRation", Config)
+	ShelterLogic.AssignHostIfNeeded(sh, { "101", "202" })
+
+	local h1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local h2 = SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "Guest", Config, 1)
+	SurvivorRegistry.LockMatchComposition(reg, 2, Config)
+
+	-- 1 canned_beans (2F) RESERVED -> 0 available Food!
+	InventoryLogic.TryPickupWorldItem(inv, "101", "cb1", "canned_beans", 1, ItemCatalog)
+	InventoryLogic.TransferAllBackpackToBaseWithOverflow(inv, "101", "base_storage", ItemCatalog)
+	InventoryLogic.ReserveResources(inv, "Locked Food", { { ItemId = "canned_beans", Quantity = 1, Reusable = false } }, ItemCatalog)
+
+	RationLogic.BeginSession(ration, 1, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, m)
+
+	-- Non-host rejected from modifying or confirming
+	assertEq(RationLogic.UpdateDraft(ration, "202", h2.SurvivorId, "Food", true, ShelterLogic, sh, reg), false, "non-host rejected from draft update")
+	local nonHostConf = RationLogic.ConfirmDistribution(ration, "202", false, SurvivorRegistry, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(nonHostConf.Success, false, "non-host rejected from confirm")
+
+	-- Assigning reserved/insufficient food fails atomically
+	RationLogic.UpdateDraft(ration, "101", h1.SurvivorId, "Food", true, ShelterLogic, sh, reg)
+	local insuffConf = RationLogic.ConfirmDistribution(ration, "101", false, SurvivorRegistry, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(insuffConf.Success, false, "insufficient/reserved food rejected atomically")
+
+	-- Mark Guest disconnected -> ineligible for shelter rations
+	SurvivorRegistry.MarkHumanDisconnected(reg, 202)
+	assertEq(RationLogic.UpdateDraft(ration, "101", h2.SurvivorId, "Food", true, ShelterLogic, sh, reg), false, "disconnected survivor ineligible")
+
+	-- Timeout fallback auto-confirms safely so match never stalls, and duplicate confirm is rejected
+	local fbConf = RationLogic.ConfirmDistribution(ration, nil, true, SurvivorRegistry, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(fbConf.Success, true, "timeout fallback auto-confirmed cleanly")
+	local dupConf = RationLogic.ConfirmDistribution(ration, "101", false, SurvivorRegistry, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(dupConf.Success, false, "duplicate confirmation rejected")
+end)
+
+runTest("0.7.1 Door & Window Interaction Foundation: openable exterior doors, locks, minigame lifecycle & sync", function()
+	local dw = DoorWindowLogic.New()
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	MatchStateLogic.SetPhase(m, "Day", Config)
+
+	-- Exterior doors start Closed & Unlocked -> immediate open allows free property access!
+	assertEq(dw.Doors.front_door.LockState, "Unlocked", "front_door starts unlocked")
+	local openOk = DoorWindowLogic.ToggleDoorOpen(dw, "front_door")
+	assertEq(openOk, true, "front_door opens immediately")
+	assertEq(dw.Doors.front_door.OpenState, "Open", "front_door is Open")
+
+	-- Locking minigame Start -> Cancel leaves door clean; Start -> Complete locks door & blocks opening
+	assertEq(DoorWindowLogic.StartInteraction(dw, "p1", "Door", "front_door", "Lock", 1, m), true, "p1 starts locking front_door")
+	assertEq(DoorWindowLogic.StartInteraction(dw, "p2", "Door", "front_door", "Lock", 1.5, m), false, "p2 blocked while p1 is locking")
+	assertEq(DoorWindowLogic.CancelInteraction(dw, "p1", "Door", "front_door"), true, "p1 cancels lock interaction")
+	assertEq(dw.Doors.front_door.LockState, "Unlocked", "door stays unlocked on cancel")
+
+	assertEq(DoorWindowLogic.StartInteraction(dw, "p1", "Door", "front_door", "Lock", 2, m), true, "p1 restarts lock")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Door", "front_door", true, m), true, "p1 completes lock")
+	assertEq(dw.Doors.front_door.LockState, "Locked", "front_door is Locked")
+	assertEq(DoorWindowLogic.ToggleDoorOpen(dw, "front_door"), false, "locked front_door cannot be opened")
+
+	-- Window cover lifecycle stays synced with MatchStateLogic.Windows (single source of truth)
+	assertEq(DoorWindowLogic.StartInteraction(dw, "p1", "Window", "living_room_window", "Cover", 3, m), true, "start cover window")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Window", "living_room_window", true, m), true, "complete cover window")
+	assertEq(m.Windows.living_room_window.State, "Covered", "MatchStateLogic.Windows updated via single source of truth")
+end)
+
+runTest("0.7.1 Movement speeds, room camera metadata, and full 3-day Dawn Ration survival match", function()
+	assertEq(Config.Stamina.WalkSpeed, 9.6, "owner-requested WalkSpeed = 9.6")
+	assertEq(Config.Stamina.SprintSpeed, 12.65, "owner-requested SprintSpeed = 12.65")
+	assertTrue(Config.Shelter.PropertyBounds ~= nil and #Config.Shelter.PropertyBounds.Zones >= 3, "property bounds & zones configured")
+	for _, rSpec in ipairs(Config.Shelter.Rooms) do
+		assertTrue(rSpec.Bounds ~= nil, "room " .. rSpec.Id .. " has world Bounds for upgrade camera")
+	end
+
+	-- End-to-end 3-day Dawn Rationing match (Solo: 1H + 1NPC = 2 survivors, needs 6F/6W = 3 cans + 3 bottles!)
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local ration = RationLogic.New()
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 0)
+
+	InventoryLogic.TryPickupWorldItem(inv, "101", "f1", "canned_beans", 3, ItemCatalog) -- 6F
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "water_bottle", 3, ItemCatalog) -- 6W
+
+	-- Day 0 -> Dawn Day 1
+	local e1 = MatchStateLogic.Step(m, 30, Config)
+	assertEq(e1.PhaseChangedTo, "DawnRation", "entered Day 1 DawnRation")
+	SurvivorRegistry.LockMatchComposition(reg, 1, Config)
+	InventoryLogic.TransferAllBackpackToBaseWithOverflow(inv, "101", "base_storage", ItemCatalog)
+
+	for day = 1, 3 do
+		RationLogic.BeginSession(ration, day, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, m)
+		local cRes = RationLogic.ConfirmDistribution(ration, "101", false, SurvivorRegistry, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+		assertEq(cRes.Success, true, "Day " .. tostring(day) .. " Dawn Ration confirmed")
+		MatchStateLogic.CompleteDawnRation(m, Config)
+		MatchStateLogic.Step(m, 40, Config) -- Sunset
+		MatchStateLogic.Step(m, 20, Config) -- Night
+		local nightEnd = MatchStateLogic.Step(m, 10, Config)
+		if day < 3 then
+			assertEq(nightEnd.DawnRationStarted, true, "Day " .. tostring(day + 1) .. " DawnRation started")
+		else
+			assertEq(nightEnd.MatchEnded, "Victory", "Legitimate 3-day Victory after Dawn Rationing!")
+		end
+	end
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 0, "exact 6F consumed over 3 days")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Water, 0, "exact 6W consumed over 3 days")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

@@ -171,7 +171,11 @@ function ProductionLogic.HarvestGardenPlot(
 	if not avail then
 		return false, "Garden unavailable: " .. availReason, 0
 	end
-	local contAcc, contReason = shelterLogic.IsContainerAccessible(shelterState, targetContainerId, matchState)
+	local resolvedContainerId = targetContainerId
+	if not inventoryState.Containers[resolvedContainerId] and inventoryState.Containers.base_storage then
+		resolvedContainerId = "base_storage"
+	end
+	local contAcc, contReason = shelterLogic.IsContainerAccessible(shelterState, resolvedContainerId, matchState)
 	if not contAcc then
 		return false, "Target container inaccessible: " .. contReason, 0
 	end
@@ -195,7 +199,7 @@ function ProductionLogic.HarvestGardenPlot(
 	local gCfg = config.Production.Garden
 	local yield = (if lvSpec then lvSpec.BaseYield else 2) + (if plot.HasFarmerBonus then (gCfg.FarmerYieldBonus or 1) else 0)
 
-	local addOk, addMsg = inventoryLogic.AddItemToContainer(inventoryState, targetContainerId, gCfg.OutputItemId, yield, catalog)
+	local addOk, addMsg = inventoryLogic.AddItemToContainer(inventoryState, resolvedContainerId, gCfg.OutputItemId, yield, catalog)
 	if not addOk then
 		return false, "Cannot harvest into container: " .. addMsg, 0
 	end
@@ -221,7 +225,11 @@ function ProductionLogic.CollectWaterToContainer(
 	if not avail then
 		return false, "Water Collector unavailable: " .. availReason, 0
 	end
-	local contAcc, contReason = shelterLogic.IsContainerAccessible(shelterState, targetContainerId, matchState)
+	local resolvedContainerId = targetContainerId
+	if not inventoryState.Containers[resolvedContainerId] and inventoryState.Containers.base_storage then
+		resolvedContainerId = "base_storage"
+	end
+	local contAcc, contReason = shelterLogic.IsContainerAccessible(shelterState, resolvedContainerId, matchState)
 	if not contAcc then
 		return false, "Target container inaccessible: " .. contReason, 0
 	end
@@ -234,7 +242,7 @@ function ProductionLogic.CollectWaterToContainer(
 	end
 
 	local wcCfg = config.Production.WaterCollector
-	local addOk, addMsg = inventoryLogic.AddItemToContainer(inventoryState, targetContainerId, wcCfg.OutputItemId, requestedAmount, catalog)
+	local addOk, addMsg = inventoryLogic.AddItemToContainer(inventoryState, resolvedContainerId, wcCfg.OutputItemId, requestedAmount, catalog)
 	if not addOk then
 		-- Preserve collected water inside facility when destination is full!
 		return false, "Cannot transfer water: " .. addMsg, 0

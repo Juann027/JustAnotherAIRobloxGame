@@ -333,13 +333,13 @@ local function storeScavengedItem(
 	end
 	local preferred: { string }
 	if def.Category == "Food" then
-		preferred = { "food_cabinet", "pantry_shelves", "refrigerator", "general_crate" }
+		preferred = { "base_storage", "food_cabinet", "pantry_shelves", "refrigerator", "general_crate" }
 	elseif def.Category == "Water" then
-		preferred = { "water_container", "basement_water_tank", "refrigerator", "general_crate" }
+		preferred = { "base_storage", "water_container", "basement_water_tank", "refrigerator", "general_crate" }
 	elseif def.Category == "Tools" or def.Category == "Materials" then
-		preferred = { "tool_storage", "garage_rack", "basement_materials_rack", "general_crate" }
+		preferred = { "base_storage", "tool_storage", "garage_rack", "basement_materials_rack", "general_crate" }
 	else
-		preferred = { "general_crate" }
+		preferred = { "base_storage", "general_crate" }
 	end
 	for _, cid in ipairs(preferred) do
 		if invState.Containers[cid] and accessFilter(cid) then
