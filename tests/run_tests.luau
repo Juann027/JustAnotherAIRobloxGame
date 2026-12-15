@@ -968,23 +968,26 @@ runTest("Functional physical Stamina: sprint drain, exhaustion threshold, dehydr
 	local s = SurvivalLogic.NewSurvivor(Config.Survival)
 	assertEq(s.Stamina, 100, "starts at 100 stamina")
 
-	-- Sprint until exhausted (100 / 18 = ~5.6s)
+	-- 0.7.2 tuning: drain 12/s (100 -> 0 in ~8.3s), recovery 10/s after a 1.5s delay, threshold 30
 	local sprinting = SurvivalLogic.StepStamina(s, 3.0, true, Config.Stamina)
 	assertEq(sprinting, true, "actively sprinting with stamina > 0")
-	assertTrue(s.Stamina < 50, "stamina drained during sprint")
+	assertTrue(math.abs(s.Stamina - 64) < 0.001, "3s of sprint drains 36 stamina")
 
-	SurvivalLogic.StepStamina(s, 4.0, true, Config.Stamina)
+	SurvivalLogic.StepStamina(s, 6.0, true, Config.Stamina)
 	assertEq(s.Stamina, 0, "stamina hit 0")
 	assertEq(s.IsExhausted, true, "marked exhausted at 0 stamina")
 
-	-- Attempting to sprint at 12 stamina (< 20 threshold) must stay blocked
-	SurvivalLogic.StepStamina(s, 1.0, false, Config.Stamina) -- +12 -> 12
-	local blockedSprint = SurvivalLogic.StepStamina(s, 0.5, true, Config.Stamina)
-	assertEq(blockedSprint, false, "cannot sprint while exhausted below threshold")
-
-	-- Recover above 20 -> exhaustion clears
+	-- Recovery delay: nothing recovers during the first 1.5s after sprinting
 	SurvivalLogic.StepStamina(s, 1.0, false, Config.Stamina)
-	assertEq(s.IsExhausted, false, "exhaustion cleared once above threshold")
+	assertEq(s.Stamina, 0, "no recovery inside RecoveryDelay")
+	SurvivalLogic.StepStamina(s, 2.5, false, Config.Stamina) -- 0.5s delay left, then 2.0s * 10 = 20
+	assertTrue(math.abs(s.Stamina - 20) < 0.001, "recovery resumes after the delay")
+	local blockedSprint = SurvivalLogic.StepStamina(s, 0.1, true, Config.Stamina)
+	assertEq(blockedSprint, false, "cannot sprint while exhausted below threshold (30)")
+
+	-- Recover to the threshold -> exhaustion clears
+	SurvivalLogic.StepStamina(s, 1.1, false, Config.Stamina)
+	assertEq(s.IsExhausted, false, "exhaustion cleared once at/above threshold")
 
 	-- Dehydration caps MaxStamina at 60 without affecting Energy
 	SurvivalLogic.ConsumeFood(s, Config.Survival)
@@ -1151,8 +1154,8 @@ runTest("0.7.1 Door & Window Interaction Foundation: openable exterior doors, lo
 end)
 
 runTest("0.7.1 Movement speeds, room camera metadata, and full 3-day Dawn Ration survival match", function()
-	assertEq(Config.Stamina.WalkSpeed, 9.6, "owner-requested WalkSpeed = 9.6")
-	assertEq(Config.Stamina.SprintSpeed, 12.65, "owner-requested SprintSpeed = 12.65")
+	assertEq(Config.Stamina.WalkSpeed, 14, "0.7.2 WalkSpeed = 14")
+	assertEq(Config.Stamina.SprintSpeed, 19, "0.7.2 SprintSpeed = 19")
 	assertTrue(Config.Shelter.PropertyBounds ~= nil and #Config.Shelter.PropertyBounds.Zones >= 3, "property bounds & zones configured")
 	for _, rSpec in ipairs(Config.Shelter.Rooms) do
 		assertTrue(rSpec.Bounds ~= nil, "room " .. rSpec.Id .. " has world Bounds for upgrade camera")

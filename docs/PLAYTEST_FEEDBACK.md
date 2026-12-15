@@ -75,3 +75,24 @@ The following items were raised as possibilities during playtesting and are **pr
 - 11-day Episode I duration.
 - Unlockable 21-day Episode II.
 - Endless survival mode.
+
+---
+
+## 7. Owner Playtest of 0.7.1 → Findings Addressed in 0.7.2 (Environment, Movement & Interaction Rework)
+
+| # | Finding (owner) | Priority | 0.7.2 response |
+|---|---|---|---|
+| 1 | Stairs were poorly built inclined blocks | High | Real stairs: individual step bodies + tread boards with nosing (main: 14 × 0.79 rise × 1.3 tread; basement: 15 × 0.8 × 1.2), real slab openings, guard rails, handrails, landings, invisible smoothing ramp. Walked up/down both stairs in Play at three widths (~2 s each way). |
+| 2 | Upper-floor entrance obstructed by geometry | High | Stair top lands in an open upper hall; slab hole X[3,8] Z[-12.2,6] with rails on the two open sides only. |
+| 3 | Floor/ceiling openings wrong | High | Openings cut from slabs by grid decomposition (`Kit.slab` holes); head clearance verified by walking. |
+| 4 | Pantry barrier overlapped the back exterior door | High | Pantry door is on the interior wall X=22 (Z=3); back door is on the exterior wall Z=-24 (X=26). Automated overlap audit: no overlaps. |
+| 5 | Barriers/upgrade objects overlapped unrelated geometry | High | Barriers sit inside their own doorway; spatial-query audit of all door swings, window sashes, 12 barriers and interactables → no overlaps. |
+| 6 | Supermarket lighting poor | High | Future lighting + per-phase profiles (Atmosphere, desaturated ColorCorrection, low Bloom); emergency fluorescent grid (~1/3 lit, some flicker-tagged), red exit signs. |
+| 7 | Supermarket must be 5–8× larger | High | 192 × 168 = 32,256 sq studs (~5.8× the old 80 × 70). Same 24-item loot budget redistributed across departments. |
+| 8 | Walking speed cut too much; walk & sprint faster; better Stamina | High | Walk 14 / Sprint 19 / drain 12/s / recovery 10/s after a 1.5 s delay / exhaustion threshold 30. Measured in Play: 14.0 and 19.0 studs/s. |
+| 9 | Keep golden outline | Medium | Kept (same colours), now tweened in/out. |
+| 10 | Highlight must follow mouse targeting, not proximity | High | Client raycast focus (mouse / screen centre on gamepad / tap on touch); only the targeted object is outlined and can be triggered; no selection through geometry (verified: a checkout rack correctly blocked a bottle behind it). |
+
+### Traversal (computed from measured speeds)
+- Supermarket spawn → stockroom (~140 studs): ~10 s walking, ~7.4 s sprinting. A 60 s run allows roughly two deep trips, which forces choices between front (food/water) and back (materials/tools).
+- House: front door → back door ~50 studs (3.6 s walk). Ground ↔ upper / ground ↔ basement stairs: ~2 s each.

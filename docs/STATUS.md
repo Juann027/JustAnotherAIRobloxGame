@@ -1,6 +1,64 @@
 # Status and handoff
 
 ## Current milestone
+- **0.7.2 — Environment, Movement & Interaction Rework**: implemented on branch `phase/0.7.2-environment-rework` (stacked on 0.7.1, commit `fec76ec`, PR #8). Not merged, not published.
+
+## 0.7.2 — what changed
+1. **Persistent authored map** — `src/server/Map/{MapKit,ShelterMap,SupermarketMap,AssembleMap}.luau` are pure Luau builders. `lune run tools/build_map.luau` writes `map/AuthoredMap.rbxm`, which Rojo maps to `Workspace.AuthoredMap`. The map survives Play, init, restart, Studio reopen and Rojo sync; `WorldBuilder.BuildAll()` no longer creates or destroys art. If the model is missing, WorldBuilder regenerates it from the same modules (warning printed). **Edit the Luau modules, never the .rbxm by hand**, then rerun the build script.
+2. **Layers** — art (`Architecture`, `Furniture`, `Fixtures`, `Exterior`, `Lighting`) / gameplay anchors (`*.Gameplay`: Doors, Windows, Barriers, RoomStates, LootSlots, Spawns, NPCAnchors, StorageAnchors, Interactables) / dynamic state (`Workspace.VerticalSliceWorld`: pickups, dropped items, NPCs, RoomZones, silhouettes, expedition site).
+3. **Three-floor house** — ground (living, dining = `blocked_room`, kitchen + nook, pantry, storage room with `base_storage` + 18 storage anchors, garage), upper (bedroom, office, secondary, guest), basement (materials, workshop, electrical, infirmary, water reservoir, reinforced shelter). All RoomIds/FloorIds kept; `Config.Shelter.Rooms[*].Bounds`, `Floors` and `PropertyBounds` updated to the new layout.
+4. **Stairs** — real steps, slab openings, rails; walked in Play (see PLAYTEST_FEEDBACK §7).
+5. **Doors/windows** — modular rigs (frame, panel, handle, lock plate, hinge pivot; window sash, latch, barricade mounts, cover planks) with `ClosedCFrame`/`OpenCFrame` attributes; doors and sashes tween.
+6. **Room progression visuals** — `Gameplay/RoomStates/<roomId>/{Locked,Lv1,Lv2,Lv3,Damaged}` swapped by `WorldBuilder.SyncRoomStates` (inactive models parked in `ServerStorage.RoomStateCache`). Verified: unlocking the pantry removes its barrier and swaps Locked → Lv1, and condition Damaged adds the Damaged set.
+7. **Property** — porch, front lawn, driveway, backyard, side yards, garden beds, water collection, shed, low gapped picket fences (not supernatural-proof), street, 4 neighbour silhouettes, departure gate at (0, 2.5, 78) local.
+8. **Supermarket “Fairview Market”** (original) — ~5.8× floor area; checkouts, 6 aisles, produce, bakery, pharmacy, hardware & garden, dead refrigeration wall, stockroom & loading dock; 24 `LootSlot_NN` anchors with ItemId/Department.
+9. **Lighting** — `Technology = Future` in the project file; `applyLightingProfile` tweens Lighting + Atmosphere + ColorCorrection + Bloom and toggles fixtures by `LightGroup` attribute (`Supermarket`, `ShelterLantern`, `DayFill`). The house has no grid power: ceiling fixtures are dead; battery lanterns light the night.
+10. **Movement/Stamina** — WalkSpeed 14, SprintSpeed 19, drain 12/s, recovery 10/s after `RecoveryDelay` 1.5 s, threshold 30 (`SurvivalLogic.StepStamina`). Restrained sprint FOV (+6), contextual stamina meter, `ClientHooks.StaminaFeedbackEvent`.
+11. **Focus interaction** — prompts have no native key; client raycast picks the targeted Interactable; Input Action System context `ReplicatedStorage.Inputs.SurvivalGameplay` (Interact E/ButtonX/touch, InteractAlt F/ButtonY/touch, Sprint LeftShift/L3/touch); focused prompt fires via `InputHoldBegin/End`; `InteractionPromptEvent` Shown/Hidden now follows focus. Server validation unchanged.
+
+## Bugs found & fixed during the Studio playtest
+- `Kit.wall` filled stacked-band openings: an upper window above the front door sealed the doorway (57 hidden slabs across all exterior walls). Fixed: each band only cuts the openings that cross it.
+- **Pre-existing (0.7.1)**: server sprint used `Humanoid.MoveDirection`, which is always 0 on the server, so sprint never engaged. Now uses replicated horizontal velocity (client FOV likewise).
+
+## Verification (Studio MCP Play mode, `build/environment-rework-2.rbxl`)
+- Server boot, no script errors; 24 pickups on anchors; spawn at the supermarket entrance.
+- Walk 14.0 / sprint 19.0 studs/s measured; stamina meter fades in while sprinting.
+- Main stairs and basement stairs: up and down at three widths, ~2 s each. One early descent stalled at the bottom tread once and could not be reproduced in 6 further runs — watch for it.
+- Front door: focus shows "[E] Open Door [F] Lock Door"; E opens, E closes (when aimed at the swung panel), F locks; aiming into the empty doorway selects nothing.
+- Pickup: focus outline → E → collected (backpack 1/8); a bottle behind a checkout rack is correctly not selectable from the blocked side.
+- Pantry unlock + Damaged state visuals; match restart resets map states, door, 24 pickups.
+- Automated overlap audit (doors closed/open, sashes, barriers, interactables): none.
+- `lune run tests/run_tests.luau`: 30 passed, 0 failed (stamina tests updated to the 0.7.2 values incl. recovery delay).
+
+## Final verification on the last build (`build/environment-rework-final.rbxl`)
+- Day Zero: 3 items collected (aisle 5 water, aisle 1 beans, checkout water) and transferred to `base_storage` on arrival.
+- Dawn ration: modal showed Base Stock 2 Food / 4 Water; host SuggestAll + Confirm → player FED, stock 0F / 2W.
+- Back door: hall → kitchen doorway → back door walked without blocking; door opened; walked out to the backyard (yard level).
+- Garden & water collector: walked to both; server answered correctly — both areas start **locked**; after dev unlock, planting asked for a `seed_packet` (none collected) and the collector had 0 units (fills over time). The map blocks neither system; the full plant/harvest/collect cycle was not run.
+- Screenshots: `docs/screenshots/0.7.2/` (01–06 Edit mode with an approximated daytime profile — 03 supermarket is unrepresentatively dark there; 07–11 Play mode).
+
+## Known issues (recorded for the owner)
+- **Upper-floor hall lighting**: very dark in the daytime profile (`09_play_upper_landing_dark.jpg`). Cause: no window in the upper hall and `DayFill` lights only in rooms. Fix candidates: a hall window/skylight or a dim `DayFill` light on the landing.
+- **Possible stair descent inconsistency**: one descent of the main stairs stalled on the bottom tread (HRP Z 266.4, Y 5.0) for the full 8 s MoveTo timeout. Six later runs (3 widths, up and down) and three basement runs were clean (~2 s). Not reproduced; suspects: the ~0.1-stud lip between the smoothing ramp and the first tread nosing, or the automation's MoveTo. Watch in manual playtests.
+- FBX import options and the asset-preservation contract: `docs/ASSET_IMPORT.md`.
+
+## Not done / known gaps
+- Owner FBX assets not imported (needs Open Cloud upload); AssetKeys + placeholders kept. Kenney packs unused.
+- Lv2/Lv3 room-state art exists only for some rooms; most rooms show Locked/Lv1/Damaged sets.
+- Upper hall is very dark in the daytime profile (few windows) — tune `DayFill` lights or add a hall window.
+- Mobile/gamepad paths compiled and wired but only keyboard/mouse was exercised in Play.
+- Dawn ration, garden/water and back door were not individually re-walked after the final rebuild (dawn ration auto-confirmed; back door passed the overlap audit).
+- Across-street neighbour silhouettes face away from the street.
+
+## Handoff for Astra (UI/UX, VFX)
+- Focus UI lives in `HUDController` section 7B (`CustomPromptFallback` panel, `FocusReticle`, `TouchActionButtons`). Restyle freely; keep `InteractionPromptEvent` payload (now includes `InputKey`).
+- Stamina presentation: section 8 (`StaminaMeter`) + `ClientHooks.StaminaFeedbackEvent` ("SprintStart", "SprintStop", "Exhausted", "Recovered") for breathing SFX and vignette.
+- Lights carrying `Flicker = true` are ready for a client flicker script; `BaseBrightness` holds the nominal value.
+- Room upgrade camera can use `Config.Shelter.Floors[*].CameraAnchorOffset` and RoomZones (CanQuery=false; query them with an Include filter).
+
+---
+
+## Previous milestone
 - **0.7.1 — Survival Experience Rework**: Implemented on branch `phase/0.7.1-survival-experience-rework` (stacked on unmerged PR #7 `phase/0.7.0-survival-integration`, commit `f65ca0b`).
 - Reworked the foundational player experience based on the project owner's personal playtest of the 0.7.0 Survival Sandbox: mandatory host-controlled Dawn Ration Distribution, 2-portion standard Food/Water items, centralized Base Inventory (`base_storage` in `storage_room`), context-dependent Backpack vs Base Inventory with safe overflow handling, freely accessible residential exterior property (Home team preserved), grounded movement speeds (`WalkSpeed = 9.6`, `SprintSpeed = 12.65`), immediate custom-styled interactions (`HoldDuration = 0`), Door & Window locking minigame lifecycle hooks, and architectural Upgrade Camera metadata.
 

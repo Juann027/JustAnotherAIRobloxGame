@@ -346,7 +346,15 @@ local advDayBtn = makeButton(devPanel, "Next Dawn", UDim2.fromOffset(100, 26), U
 local devRestartBtn = makeButton(devPanel, "Restart Match", UDim2.fromOffset(206, 26), UDim2.fromOffset(6, 84), Color3.fromRGB(130, 56, 56))
 makeLabel(devPanel, "[F8] Toggle Dev | [I/H/R/T] Panels", UDim2.new(1, -12, 0, 18), UDim2.fromOffset(6, 118), 10, false, Color3.fromRGB(155, 165, 178))
 
--- 7B. MINIMAL CUSTOM INTERACTION PROMPT FALLBACK + OBJECT HIGHLIGHT (0.7.1 — replaces default ProximityPrompt UI)
+-- 7B. FOCUS-BASED INTERACTION (0.7.2)
+-- Replaces the 0.7.1 "last shown prompt" behaviour. Every frame the client raycasts from the camera
+-- through the pointer (mouse / screen centre on gamepad / last tap on touch). Only the Interactable
+-- that is actually targeted (in range, not behind a wall) gets the golden outline and the action list,
+-- and only its prompts can be triggered. Prompts have no native key (server sets KeyCode Unknown),
+-- so E / F can never fire an unselected object. Server validation is unchanged (Triggered remote path).
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+
 local promptFallbackPanel = makePanel("CustomPromptFallback", UDim2.fromOffset(320, 46), UDim2.new(0.5, 0, 1, -112), Vector2.new(0.5, 1))
 promptFallbackPanel.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
 promptFallbackPanel.BackgroundTransparency = 0.1
@@ -354,77 +362,387 @@ promptFallbackPanel.Visible = false
 local promptKeyBadge = makeLabel(promptFallbackPanel, "[E]", UDim2.fromOffset(42, 30), UDim2.fromOffset(8, 8), 15, true, Color3.fromRGB(255, 220, 120), Enum.TextXAlignment.Center)
 local promptActionLbl = makeLabel(promptFallbackPanel, "Interact", UDim2.new(1, -60, 0, 18), UDim2.fromOffset(54, 5), 13, true, Color3.fromRGB(245, 248, 252))
 local promptObjectLbl = makeLabel(promptFallbackPanel, "Object", UDim2.new(1, -60, 0, 16), UDim2.fromOffset(54, 24), 11, false, Color3.fromRGB(178, 192, 210))
+local promptScale = Instance.new("UIScale")
+promptScale.Parent = promptFallbackPanel
+
+-- small centre reticle (gamepad / touch aim reference; hidden for mouse)
+local reticle = Instance.new("Frame")
+reticle.Name = "FocusReticle"
+reticle.Size = UDim2.fromOffset(6, 6)
+reticle.AnchorPoint = Vector2.new(0.5, 0.5)
+reticle.Position = UDim2.fromScale(0.5, 0.5)
+reticle.BackgroundColor3 = Color3.fromRGB(240, 236, 220)
+reticle.BackgroundTransparency = 0.45
+reticle.BorderSizePixel = 0
+reticle.Visible = false
+reticle.Parent = screenGui
+Instance.new("UICorner", reticle).CornerRadius = UDim.new(1, 0)
 
 local activePromptHighlight = Instance.new("Highlight")
 activePromptHighlight.Name = "InteractableHighlight"
 activePromptHighlight.FillColor = Color3.fromRGB(255, 225, 140)
-activePromptHighlight.FillTransparency = 0.82
+activePromptHighlight.FillTransparency = 1
 activePromptHighlight.OutlineColor = Color3.fromRGB(255, 232, 165)
-activePromptHighlight.OutlineTransparency = 0.1
+activePromptHighlight.OutlineTransparency = 1
+activePromptHighlight.DepthMode = Enum.HighlightDepthMode.Occluded
 activePromptHighlight.Enabled = false
 activePromptHighlight.Parent = screenGui
 
-local shownPrompts: { ProximityPrompt } = {}
+-- prompts the engine currently considers in range (ProximityPromptService still does the distance work)
+local shownPrompts: { [ProximityPrompt]: boolean } = {}
+local focusedRoot: Instance? = nil
+local focusedPrompts: { Primary: ProximityPrompt?, Secondary: ProximityPrompt? } = {}
+local lastTapPosition: Vector2? = nil
 
-local function refreshCustomPromptFallback()
-	local topPrompt = shownPrompts[#shownPrompts]
-	if not topPrompt or not topPrompt.Parent then
-		promptFallbackPanel.Visible = false
-		activePromptHighlight.Enabled = false
-		activePromptHighlight.Adornee = nil
-		return
-	end
-	local keyName = topPrompt.KeyboardKeyCode.Name
-	promptKeyBadge.Text = "[" .. keyName .. "]"
-	promptActionLbl.Text = tostring(topPrompt:GetAttribute("ActionLabel") or topPrompt.ActionText)
-	promptObjectLbl.Text = tostring(topPrompt:GetAttribute("ObjectLabel") or topPrompt.ObjectText)
-	promptFallbackPanel.Visible = true
-
-	local adornee: Instance? = topPrompt.Parent
-	if adornee and adornee.Name == "InteractAnchor" and adornee.Parent then
-		adornee = adornee.Parent:FindFirstChild("WindowGlass") or adornee.Parent
-	end
-	if adornee and (adornee:IsA("BasePart") or adornee:IsA("Model")) then
-		activePromptHighlight.Adornee = adornee
-		activePromptHighlight.Enabled = true
-	else
-		activePromptHighlight.Enabled = false
-		activePromptHighlight.Adornee = nil
-	end
+local FOCUS_TWEEN = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local function fadeHighlight(on: boolean)
+	TweenService:Create(activePromptHighlight, FOCUS_TWEEN, {
+		OutlineTransparency = if on then 0.1 else 1,
+		FillTransparency = if on then 0.84 else 1,
+	}):Play()
 end
 
-ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt, _inputType: Enum.ProximityPromptInputType)
-	if not table.find(shownPrompts, prompt) then
-		table.insert(shownPrompts, prompt)
+local function interactableRootOf(inst: Instance?): Instance?
+	local node = inst
+	while node and node ~= workspace do
+		if node:GetAttribute("Interactable") == true then
+			return node
+		end
+		if node:IsA("BasePart") and node:FindFirstChildOfClass("ProximityPrompt") then
+			return node
+		end
+		node = node.Parent
 	end
-	refreshCustomPromptFallback()
-	if InteractionPromptHook and InteractionPromptHook:IsA("BindableEvent") then
+	return nil
+end
+
+local function promptsUnder(root: Instance): (ProximityPrompt?, ProximityPrompt?)
+	local primary, secondary = nil, nil
+	for _, d in ipairs(root:GetDescendants()) do
+		if d:IsA("ProximityPrompt") and d.Enabled and shownPrompts[d] then
+			if d:GetAttribute("InputSlot") == "Secondary" then
+				secondary = secondary or d
+			else
+				primary = primary or d
+			end
+		end
+	end
+	if root:IsA("ProximityPrompt") then
+		return nil, nil
+	end
+	return primary, secondary
+end
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+local function pointerScreenPosition(): Vector2
+	local camera = workspace.CurrentCamera
+	local preferred = UserInputService.PreferredInput
+	if preferred == Enum.PreferredInput.Gamepad then
+		return camera.ViewportSize / 2
+	elseif preferred == Enum.PreferredInput.Touch then
+		return lastTapPosition or camera.ViewportSize / 2
+	end
+	return UserInputService:GetMouseLocation()
+end
+
+-- Raycast that ignores invisible non-colliding helpers (room zones, ramps' guards, etc.)
+local function castFocus(origin: Vector3, direction: Vector3, ignore: { Instance }): RaycastResult?
+	local list = table.clone(ignore)
+	for _ = 1, 8 do
+		rayParams.FilterDescendantsInstances = list
+		local hit = workspace:Raycast(origin, direction, rayParams)
+		if not hit then
+			return nil
+		end
+		local part = hit.Instance
+		if part.Transparency >= 0.98 and not part.CanCollide and not interactableRootOf(part) then
+			table.insert(list, part)
+		else
+			return hit
+		end
+	end
+	return nil
+end
+
+local function resolveFocus(): Instance?
+	local camera = workspace.CurrentCamera
+	local character = localPlayer.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not camera or not hrp then
+		return nil
+	end
+	local screenPos = pointerScreenPosition()
+	local ray = camera:ViewportPointToRay(screenPos.X, screenPos.Y)
+	local ignore: { Instance } = { character :: Instance }
+	local hit = castFocus(ray.Origin, ray.Direction * 60, ignore)
+	if hit then
+		local root = interactableRootOf(hit.Instance)
+		if root then
+			local p, s = promptsUnder(root)
+			if p or s then
+				return root
+			end
+		end
+	end
+	-- small screen-space tolerance for thin objects (cans, keys); requires line of sight from the camera
+	local best: Instance? = nil
+	local bestDist = 42
+	for prompt in pairs(shownPrompts) do
+		local root = interactableRootOf(prompt.Parent)
+		local part = root and (if root:IsA("BasePart") then root else (root :: Instance):FindFirstChildWhichIsA("BasePart", true))
+		if root and part then
+			local sp, onScreen = camera:WorldToViewportPoint((part :: BasePart).Position)
+			if onScreen then
+				local d = (Vector2.new(sp.X, sp.Y) - screenPos).Magnitude
+				if d < bestDist then
+					local toTarget = (part :: BasePart).Position - ray.Origin
+					local los = castFocus(ray.Origin, toTarget, ignore)
+					if not los or interactableRootOf(los.Instance) == root then
+						best, bestDist = root, d
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function labelFor(prompt: ProximityPrompt): string
+	return tostring(prompt:GetAttribute("ActionLabel") or prompt.ActionText)
+end
+
+local function fireHook(kind: string, prompt: ProximityPrompt)
+	if not (InteractionPromptHook and InteractionPromptHook:IsA("BindableEvent")) then
+		return
+	end
+	if kind == "Shown" then
 		InteractionPromptHook:Fire("Shown", {
 			Prompt = prompt,
 			InteractionId = prompt:GetAttribute("InteractionId"),
 			InteractionKind = prompt:GetAttribute("InteractionKind"),
-			ActionLabel = prompt:GetAttribute("ActionLabel") or prompt.ActionText,
+			ActionLabel = labelFor(prompt),
 			ObjectLabel = prompt:GetAttribute("ObjectLabel") or prompt.ObjectText,
+			InputKey = prompt:GetAttribute("InputKey"),
 			RequiresMinigame = prompt:GetAttribute("RequiresMinigame") == true,
 			CameraFocusTag = prompt:GetAttribute("CameraFocusTag"),
 			TargetInstance = prompt.Parent,
 		})
+	else
+		InteractionPromptHook:Fire("Hidden", { Prompt = prompt, InteractionId = prompt:GetAttribute("InteractionId") })
+	end
+end
+
+local function keyLabel(slot: string): string
+	local preferred = UserInputService.PreferredInput
+	if preferred == Enum.PreferredInput.Gamepad then
+		return if slot == "Secondary" then "Y" else "X"
+	elseif preferred == Enum.PreferredInput.Touch then
+		return if slot == "Secondary" then "2" else "TAP"
+	end
+	return if slot == "Secondary" then "F" else "E"
+end
+
+local function renderFocusPanel()
+	local p, s = focusedPrompts.Primary, focusedPrompts.Secondary
+	local lead = p or s
+	if not lead then
+		promptFallbackPanel.Visible = false
+		return
+	end
+	promptKeyBadge.Text = "[" .. keyLabel(if p then "Primary" else "Secondary") .. "]"
+	local action = labelFor(lead)
+	if p and s then
+		action = string.format("%s    [%s] %s", labelFor(p), keyLabel("Secondary"), labelFor(s))
+	end
+	promptActionLbl.Text = action
+	promptObjectLbl.Text = tostring(lead:GetAttribute("ObjectLabel") or lead.ObjectText)
+	promptFallbackPanel.Size = UDim2.fromOffset(if p and s then 400 else 320, 46)
+	if not promptFallbackPanel.Visible then
+		promptFallbackPanel.Visible = true
+		promptScale.Scale = 0.92
+		TweenService:Create(promptScale, FOCUS_TWEEN, { Scale = 1 }):Play()
+	end
+end
+
+local function setFocus(root: Instance?)
+	local p, s = nil, nil
+	if root then
+		p, s = promptsUnder(root)
+	end
+	local changed = root ~= focusedRoot or p ~= focusedPrompts.Primary or s ~= focusedPrompts.Secondary
+	if not changed then
+		renderFocusPanel() -- labels may change (Open -> Close)
+		return
+	end
+	for _, old in ipairs({ focusedPrompts.Primary, focusedPrompts.Secondary }) do
+		if old and old ~= p and old ~= s then
+			fireHook("Hidden", old)
+		end
+	end
+	for _, new in ipairs({ p, s }) do
+		if new and new ~= focusedPrompts.Primary and new ~= focusedPrompts.Secondary then
+			fireHook("Shown", new)
+		end
+	end
+	focusedRoot = root
+	focusedPrompts = { Primary = p, Secondary = s }
+	if root and (p or s) then
+		local adornee: Instance = root
+		if root:IsA("BasePart") and root.Parent and root.Parent:IsA("Model") and root.Parent:GetAttribute("Interactable") == true then
+			adornee = root.Parent
+		end
+		activePromptHighlight.Adornee = adornee
+		activePromptHighlight.Enabled = true
+		fadeHighlight(true)
+	else
+		fadeHighlight(false)
+		task.delay(0.15, function()
+			if focusedRoot == nil then
+				activePromptHighlight.Enabled = false
+				activePromptHighlight.Adornee = nil
+			end
+		end)
+	end
+	renderFocusPanel()
+end
+
+ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt, _inputType: Enum.ProximityPromptInputType)
+	shownPrompts[prompt] = true
+end)
+ProximityPromptService.PromptHidden:Connect(function(prompt: ProximityPrompt)
+	shownPrompts[prompt] = nil
+end)
+
+local focusAccumulator = 0
+RunService.RenderStepped:Connect(function(dt)
+	focusAccumulator += dt
+	if focusAccumulator < 1 / 30 then
+		return
+	end
+	focusAccumulator = 0
+	for prompt in pairs(shownPrompts) do
+		if not prompt.Parent then
+			shownPrompts[prompt] = nil
+		end
+	end
+	reticle.Visible = UserInputService.PreferredInput ~= Enum.PreferredInput.KeyboardAndMouse and next(shownPrompts) ~= nil
+	setFocus(resolveFocus())
+end)
+
+local function triggerFocused(slot: string)
+	local prompt = if slot == "Secondary" then focusedPrompts.Secondary else focusedPrompts.Primary
+	if prompt and prompt.Parent and prompt.Enabled and shownPrompts[prompt] then
+		prompt:InputHoldBegin()
+		prompt:InputHoldEnd()
+		promptScale.Scale = 0.94
+		TweenService:Create(promptScale, FOCUS_TWEEN, { Scale = 1 }):Play()
+	end
+end
+
+-- Input Action System context (keyboard / gamepad / touch) for interaction + sprint
+local inputsFolder = ReplicatedStorage:FindFirstChild("Inputs")
+if not inputsFolder then
+	inputsFolder = Instance.new("Folder")
+	inputsFolder.Name = "Inputs"
+	inputsFolder.Parent = ReplicatedStorage
+end
+local oldContext = (inputsFolder :: Instance):FindFirstChild("SurvivalGameplay")
+if oldContext then
+	oldContext:Destroy()
+end
+local gameplayContext = Instance.new("InputContext")
+gameplayContext.Name = "SurvivalGameplay"
+gameplayContext.Priority = 100
+gameplayContext.Sink = false
+
+local touchButtons = Instance.new("ScreenGui")
+touchButtons.Name = "TouchActionButtons"
+touchButtons.ResetOnSpawn = false
+touchButtons.Parent = playerGui
+local function touchButton(name: string, text: string, pos: UDim2): ImageButton
+	local b = Instance.new("ImageButton")
+	b.Name = name
+	b.Size = UDim2.fromOffset(64, 64)
+	b.AnchorPoint = Vector2.new(0.5, 0.5)
+	b.Position = pos
+	b.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+	b.BackgroundTransparency = 0.35
+	b.Visible = false
+	b.Parent = touchButtons
+	Instance.new("UICorner", b).CornerRadius = UDim.new(1, 0)
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.fromScale(1, 1)
+	t.BackgroundTransparency = 1
+	t.Text = text
+	t.TextColor3 = Color3.fromRGB(255, 226, 150)
+	t.Font = Enum.Font.GothamBold
+	t.TextSize = 14
+	t.Parent = b
+	return b
+end
+local touchInteract = touchButton("Interact", "USE", UDim2.new(1, -150, 1, -200))
+local touchAlt = touchButton("InteractAlt", "LOCK", UDim2.new(1, -80, 1, -250))
+local touchSprint = touchButton("Sprint", "RUN", UDim2.new(1, -220, 1, -140))
+
+local function makeAction(name: string, bindings: { any }): InputAction
+	local action = Instance.new("InputAction")
+	action.Name = name
+	action.Type = Enum.InputActionType.Bool
+	for i, b in ipairs(bindings) do
+		local binding = Instance.new("InputBinding")
+		binding.Name = name .. "Binding" .. i
+		if typeof(b) == "EnumItem" then
+			binding.KeyCode = b
+		else
+			binding.UIButton = b
+		end
+		binding.Parent = action
+	end
+	action.Parent = gameplayContext
+	return action
+end
+local interactAction = makeAction("Interact", { Enum.KeyCode.E, Enum.KeyCode.ButtonX, touchInteract })
+local interactAltAction = makeAction("InteractAlt", { Enum.KeyCode.F, Enum.KeyCode.ButtonY, touchAlt })
+local sprintAction = makeAction("Sprint", { Enum.KeyCode.LeftShift, Enum.KeyCode.ButtonL3, touchSprint })
+gameplayContext.Parent = inputsFolder
+
+local function typingInTextBox(): boolean
+	return UserInputService:GetFocusedTextBox() ~= nil
+end
+interactAction.Pressed:Connect(function()
+	if not typingInTextBox() then
+		triggerFocused("Primary")
+	end
+end)
+interactAltAction.Pressed:Connect(function()
+	if not typingInTextBox() then
+		triggerFocused("Secondary")
+	end
+end)
+local sprintHeld = false
+sprintAction.StateChanged:Connect(function(state)
+	local want = state == true and not typingInTextBox()
+	if want ~= sprintHeld then
+		sprintHeld = want
+		RequestSprintStateRemote:FireServer(want)
 	end
 end)
 
-ProximityPromptService.PromptHidden:Connect(function(prompt: ProximityPrompt)
-	local idx = table.find(shownPrompts, prompt)
-	if idx then
-		table.remove(shownPrompts, idx)
-	end
-	refreshCustomPromptFallback()
-	if InteractionPromptHook and InteractionPromptHook:IsA("BindableEvent") then
-		InteractionPromptHook:Fire("Hidden", {
-			Prompt = prompt,
-			InteractionId = prompt:GetAttribute("InteractionId"),
-		})
+UserInputService.TouchTapInWorld:Connect(function(position: Vector2, processedByUI: boolean)
+	if not processedByUI then
+		lastTapPosition = position
 	end
 end)
+local function refreshTouchButtons()
+	local touch = UserInputService.PreferredInput == Enum.PreferredInput.Touch
+	touchSprint.Visible = touch
+	touchInteract.Visible = touch and focusedPrompts.Primary ~= nil
+	touchAlt.Visible = touch and focusedPrompts.Secondary ~= nil
+end
+RunService.Heartbeat:Connect(refreshTouchButtons)
 
 -- 7C. MANDATORY DAWN RATION DISTRIBUTION MODAL (0.7.1 — Host controls, others view live)
 local rationModal = makePanel("DawnRationModal", UDim2.fromOffset(620, 400), UDim2.fromScale(0.5, 0.5), Vector2.new(0.5, 0.5))
@@ -1446,9 +1764,7 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if gameProcessed then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.LeftShift then
-		RequestSprintStateRemote:FireServer(true)
-	elseif input.KeyCode == Enum.KeyCode.F8 then
+	if input.KeyCode == Enum.KeyCode.F8 then
 		if latestState and latestState.IsDevAuthorized == true then
 			devPanelVisibleByToggle = not devPanelVisibleByToggle
 			devPanel.Visible = devPanelVisibleByToggle
@@ -1480,11 +1796,6 @@ UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	end
 end)
 
-UserInputService.InputEnded:Connect(function(input)
-	if input.KeyCode == Enum.KeyCode.LeftShift then
-		RequestSprintStateRemote:FireServer(false)
-	end
-end)
 
 ContainerOpenedRemote.OnClientEvent:Connect(function(containerId)
 	if typeof(containerId) == "string" then
@@ -1749,3 +2060,80 @@ StateSyncRemote.OnClientEvent:Connect(function(state)
 		renderSurvivorsDrawer()
 	end
 end)
+
+-- 8. MOVEMENT FEEDBACK (0.7.2): restrained sprint FOV, contextual stamina meter, exhaustion hooks.
+-- Presentation only — WalkSpeed and Stamina remain server-authoritative (GameManager + SurvivalLogic).
+do
+	local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
+	local staminaCfg = Config.Stamina
+	local BASE_FOV = 70
+	local SPRINT_FOV = BASE_FOV + (staminaCfg.SprintFovBoost or 6)
+	local fovTween = TweenInfo.new(0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.Out)
+
+	local StaminaFeedbackHook = clientHooksFolder:FindFirstChild("StaminaFeedbackEvent")
+	if not StaminaFeedbackHook then
+		local ev = Instance.new("BindableEvent")
+		ev.Name = "StaminaFeedbackEvent" -- Astra: ("SprintStart" | "SprintStop" | "Exhausted" | "Recovered", data)
+		ev.Parent = clientHooksFolder
+		StaminaFeedbackHook = ev
+	end
+
+	-- compact meter above the interaction prompt; fades out when stamina is full and idle
+	local meter = Instance.new("Frame")
+	meter.Name = "StaminaMeter"
+	meter.AnchorPoint = Vector2.new(0.5, 1)
+	meter.Position = UDim2.new(0.5, 0, 1, -170)
+	meter.Size = UDim2.fromOffset(180, 5)
+	meter.BackgroundColor3 = Color3.fromRGB(18, 20, 24)
+	meter.BackgroundTransparency = 1
+	meter.BorderSizePixel = 0
+	meter.Parent = screenGui
+	Instance.new("UICorner", meter).CornerRadius = UDim.new(1, 0)
+	local fill = Instance.new("Frame")
+	fill.Name = "Fill"
+	fill.Size = UDim2.fromScale(1, 1)
+	fill.BackgroundColor3 = Color3.fromRGB(214, 206, 180)
+	fill.BackgroundTransparency = 1
+	fill.BorderSizePixel = 0
+	fill.Parent = meter
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local wasSprinting, wasExhausted = false, false
+	local visibleAlpha = 0
+	local displayed = 1
+	RunService.RenderStepped:Connect(function(dt)
+		local character = localPlayer.Character
+		local hum = character and character:FindFirstChildOfClass("Humanoid")
+		local surv = latestState and latestState.Survivor
+		if not hum or not surv then
+			return
+		end
+		local root = character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		local vel = if root then root.AssemblyLinearVelocity else Vector3.zero
+		local moving = Vector3.new(vel.X, 0, vel.Z).Magnitude > 2
+		local sprinting = moving and hum.WalkSpeed >= staminaCfg.SprintSpeed - 0.05
+		local camera = workspace.CurrentCamera
+		if camera and sprinting ~= wasSprinting then
+			TweenService:Create(camera, fovTween, { FieldOfView = if sprinting then SPRINT_FOV else BASE_FOV }):Play()
+			StaminaFeedbackHook:Fire(if sprinting then "SprintStart" else "SprintStop", { Stamina = surv.Stamina })
+			wasSprinting = sprinting
+		end
+		if surv.IsExhausted ~= wasExhausted then
+			wasExhausted = surv.IsExhausted
+			StaminaFeedbackHook:Fire(if wasExhausted then "Exhausted" else "Recovered", { Stamina = surv.Stamina })
+		end
+
+		local maxS = math.max(1, surv.MaxStamina)
+		local target = math.clamp(surv.Stamina / 100, 0, 1)
+		displayed += (target - displayed) * math.min(1, dt * 8)
+		fill.Size = UDim2.fromScale(displayed, 1)
+		fill.BackgroundColor3 = if surv.IsExhausted
+			then Color3.fromRGB(200, 96, 82)
+			elseif maxS < 100 then Color3.fromRGB(214, 170, 96)
+			else Color3.fromRGB(214, 206, 180)
+		local wantVisible = sprinting or surv.IsExhausted or surv.Stamina < maxS - 0.5
+		visibleAlpha += ((if wantVisible then 1 else 0) - visibleAlpha) * math.min(1, dt * (if wantVisible then 10 else 2.5))
+		meter.BackgroundTransparency = 1 - visibleAlpha * 0.55
+		fill.BackgroundTransparency = 1 - visibleAlpha * 0.9
+	end)
+end
