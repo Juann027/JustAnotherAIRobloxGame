@@ -30,6 +30,18 @@
 - Automated overlap audit (doors closed/open, sashes, barriers, interactables): none.
 - `lune run tests/run_tests.luau`: 30 passed, 0 failed (stamina tests updated to the 0.7.2 values incl. recovery delay).
 
+## Final verification on the last build (`build/environment-rework-final.rbxl`)
+- Day Zero: 3 items collected (aisle 5 water, aisle 1 beans, checkout water) and transferred to `base_storage` on arrival.
+- Dawn ration: modal showed Base Stock 2 Food / 4 Water; host SuggestAll + Confirm → player FED, stock 0F / 2W.
+- Back door: hall → kitchen doorway → back door walked without blocking; door opened; walked out to the backyard (yard level).
+- Garden & water collector: walked to both; server answered correctly — both areas start **locked**; after dev unlock, planting asked for a `seed_packet` (none collected) and the collector had 0 units (fills over time). The map blocks neither system; the full plant/harvest/collect cycle was not run.
+- Screenshots: `docs/screenshots/0.7.2/` (01–06 Edit mode with an approximated daytime profile — 03 supermarket is unrepresentatively dark there; 07–11 Play mode).
+
+## Known issues (recorded for the owner)
+- **Upper-floor hall lighting**: very dark in the daytime profile (`09_play_upper_landing_dark.jpg`). Cause: no window in the upper hall and `DayFill` lights only in rooms. Fix candidates: a hall window/skylight or a dim `DayFill` light on the landing.
+- **Possible stair descent inconsistency**: one descent of the main stairs stalled on the bottom tread (HRP Z 266.4, Y 5.0) for the full 8 s MoveTo timeout. Six later runs (3 widths, up and down) and three basement runs were clean (~2 s). Not reproduced; suspects: the ~0.1-stud lip between the smoothing ramp and the first tread nosing, or the automation's MoveTo. Watch in manual playtests.
+- FBX import options and the asset-preservation contract: `docs/ASSET_IMPORT.md`.
+
 ## Not done / known gaps
 - Owner FBX assets not imported (needs Open Cloud upload); AssetKeys + placeholders kept. Kenney packs unused.
 - Lv2/Lv3 room-state art exists only for some rooms; most rooms show Locked/Lv1/Damaged sets.
