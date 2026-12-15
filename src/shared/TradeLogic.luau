@@ -56,13 +56,13 @@ local function findDestinationContainer(
 	end
 	local candidates: { string }
 	if def.Category == "Food" then
-		candidates = { "food_cabinet", "pantry_shelves", "refrigerator", "general_crate" }
+		candidates = { "base_storage", "food_cabinet", "pantry_shelves", "refrigerator", "general_crate" }
 	elseif def.Category == "Water" then
-		candidates = { "water_container", "basement_water_tank", "refrigerator", "general_crate" }
+		candidates = { "base_storage", "water_container", "basement_water_tank", "refrigerator", "general_crate" }
 	elseif def.Category == "Tools" or def.Category == "Materials" then
-		candidates = { "tool_storage", "garage_rack", "basement_materials_rack", "general_crate" }
+		candidates = { "base_storage", "tool_storage", "garage_rack", "basement_materials_rack", "general_crate" }
 	else
-		candidates = { "general_crate" }
+		candidates = { "base_storage", "general_crate" }
 	end
 
 	for _, cid in ipairs(candidates) do

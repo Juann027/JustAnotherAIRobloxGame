@@ -107,7 +107,7 @@ function SurvivorRegistry.New(): SurvivorRegistryState
 		PendingCandidate = nil,
 		CandidateCursor = 0,
 		NextNpcCounter = 0,
-		LastEnergyRenewedDay = 1,
+		LastEnergyRenewedDay = 0,
 	}
 end
 
@@ -769,7 +769,7 @@ function SurvivorRegistry.Reset(state: SurvivorRegistryState, config: any)
 	state.PendingCandidate = nil
 	state.CandidateCursor = 0
 	state.NextNpcCounter = 0
-	state.LastEnergyRenewedDay = 1
+	state.LastEnergyRenewedDay = 0
 
 	local newOrder: { string } = {}
 	local newSurvivors: { [string]: SurvivorRecord } = {}

@@ -14,13 +14,24 @@ local ItemCatalog = require(Shared:WaitForChild("ItemCatalog"))
 
 local WorldBuilder = {}
 
+export type DoorRig = {
+	Id: string,
+	RoomId: string,
+	DisplayName: string,
+	Part: BasePart,
+	ClosedCFrame: CFrame,
+	OpenCFrame: CFrame,
+	Prompt: ProximityPrompt,
+	LockPrompt: ProximityPrompt,
+}
+
 export type WindowRig = {
 	Id: string,
 	RoomName: string,
 	Prompt: ProximityPrompt,
+	LockPrompt: ProximityPrompt,
 	GlassPart: BasePart,
 	CoverModel: Model,
-	StatusLabel: TextLabel,
 	SilhouetteModel: Model,
 	WarningLight: PointLight,
 }
@@ -32,7 +43,6 @@ export type ContainerRig = {
 	AllowedCategories: { string }?,
 	Part: BasePart,
 	Prompt: ProximityPrompt,
-	StatusLabel: TextLabel,
 }
 
 export type BuiltWorld = {
@@ -42,10 +52,14 @@ export type BuiltWorld = {
 	PickupsFolder: Folder,
 	DroppedItemsFolder: Folder,
 	NPCsFolder: Folder,
+	RoomZonesFolder: Folder,
 	ShelterOrigin: Vector3,
 	Containers: { [string]: ContainerRig },
 	StoragePrompt: ProximityPrompt,
+	RefrigeratorPrompt: ProximityPrompt?,
+	Doors: { [string]: DoorRig },
 	Windows: { [string]: WindowRig },
+	ExpeditionDepartPrompt: ProximityPrompt,
 	BlockedRoomBarrierParts: { BasePart },
 	BlockedRoomLabel: TextLabel,
 	RoomBarriers: { [string]: { Parts: { BasePart }, Label: TextLabel, DisplayName: string } },
@@ -54,6 +68,51 @@ export type BuiltWorld = {
 	ExpeditionSpawns: { CFrame },
 	ExpeditionReturnPrompt: ProximityPrompt,
 }
+
+local function createCustomPrompt(props: {
+	Name: string,
+	Parent: Instance,
+	ActionText: string,
+	ObjectText: string,
+	InteractionId: string,
+	InteractionKind: string,
+	TargetId: string?,
+	AssetKey: string?,
+	KeyCode: Enum.KeyCode?,
+	MaxDistance: number?,
+	RequiresMinigame: boolean?,
+	CameraFocusTag: string?,
+	UIOffset: Vector2?,
+}): ProximityPrompt
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = props.Name
+	prompt.Style = Enum.ProximityPromptStyle.Custom
+	prompt.ActionText = props.ActionText
+	prompt.ObjectText = props.ObjectText
+	prompt.HoldDuration = 0 -- 0.7.1: Immediate activation for ordinary interactions
+	prompt.KeyboardKeyCode = props.KeyCode or Enum.KeyCode.E
+	prompt.MaxActivationDistance = props.MaxDistance or 11
+	prompt.RequiresLineOfSight = false
+	if props.UIOffset then
+		prompt.UIOffset = props.UIOffset
+	end
+	prompt:SetAttribute("InteractionId", props.InteractionId)
+	prompt:SetAttribute("InteractionKind", props.InteractionKind)
+	prompt:SetAttribute("ActionLabel", props.ActionText)
+	prompt:SetAttribute("ObjectLabel", props.ObjectText)
+	prompt:SetAttribute("RequiresMinigame", props.RequiresMinigame == true)
+	if props.TargetId then
+		prompt:SetAttribute("TargetId", props.TargetId)
+	end
+	if props.AssetKey then
+		prompt:SetAttribute("AssetKey", props.AssetKey)
+	end
+	if props.CameraFocusTag then
+		prompt:SetAttribute("CameraFocusTag", props.CameraFocusTag)
+	end
+	prompt.Parent = props.Parent
+	return prompt
+end
 
 local function makePart(props: {
 	Name: string,
@@ -255,18 +314,22 @@ function WorldBuilder.SpawnSupermarketPickups(pickupsFolder: Folder, origin: Vec
 			part:SetAttribute("PickupId", pickupId)
 			part:SetAttribute("ItemId", itemDef.Id)
 			part:SetAttribute("AssetKey", itemDef.AssetKey)
+			part:SetAttribute("Interactable", true)
 
-			local catTag = string.format("%s\n[%s +%d]", itemDef.DisplayName, itemDef.Category, itemDef.Units)
-			addLabel(part, catTag, 1.8, Color3.fromRGB(245, 245, 235), UDim2.fromOffset(140, 38))
-
-			local prompt = Instance.new("ProximityPrompt")
-			prompt.Name = "CollectPrompt"
-			prompt.ActionText = "Collect"
-			prompt.ObjectText = itemDef.DisplayName
-			prompt.HoldDuration = 0.15
-			prompt.MaxActivationDistance = 10
-			prompt.RequiresLineOfSight = false
-			prompt.Parent = part
+			local portionNote = if (itemDef.ResourceUnits or 1) > 1
+				then string.format("%s (%d portions)", itemDef.DisplayName, itemDef.ResourceUnits)
+				else itemDef.DisplayName
+			createCustomPrompt({
+				Name = "CollectPrompt",
+				Parent = part,
+				ActionText = "Collect",
+				ObjectText = portionNote,
+				InteractionId = "pickup:" .. pickupId,
+				InteractionKind = "Pickup",
+				TargetId = pickupId,
+				AssetKey = itemDef.AssetKey,
+				MaxDistance = 10,
+			})
 		end
 	end
 end
@@ -312,21 +375,22 @@ function WorldBuilder.SpawnDroppedItem(
 	part:SetAttribute("DropId", dropId)
 	part:SetAttribute("ItemId", itemDef.Id)
 	part:SetAttribute("AssetKey", itemDef.AssetKey)
+	part:SetAttribute("Interactable", true)
 
 	local portionText = if topPortions ~= nil
 		then string.format(" (%d/%d left)", topPortions, itemDef.ResourceUnits)
 		else ""
-	local tag = string.format("%s x%d%s\n[Dropped]", itemDef.DisplayName, quantity, portionText)
-	addLabel(part, tag, 1.8, Color3.fromRGB(255, 232, 160), UDim2.fromOffset(155, 40))
-
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "PickupDroppedPrompt"
-	prompt.ActionText = "Pick Up"
-	prompt.ObjectText = string.format("%s x%d", itemDef.DisplayName, quantity)
-	prompt.HoldDuration = 0.15
-	prompt.MaxActivationDistance = 10
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = part
+	local prompt = createCustomPrompt({
+		Name = "PickupDroppedPrompt",
+		Parent = part,
+		ActionText = "Pick Up",
+		ObjectText = string.format("%s x%d%s", itemDef.DisplayName, quantity, portionText),
+		InteractionId = "drop:" .. dropId,
+		InteractionKind = "Pickup",
+		TargetId = dropId,
+		AssetKey = itemDef.AssetKey,
+		MaxDistance = 10,
+	})
 
 	return part, prompt
 end
@@ -579,7 +643,7 @@ local function buildWindowRig(
 		})
 	end
 
-	-- Interaction anchor inside the room
+	-- Interaction anchor inside the room (no oversized floating BillboardGui)
 	local insidePos = centerPos - outsideOffset.Unit * 1.4
 	local interactAnchor = makePart({
 		Name = "InteractAnchor",
@@ -590,23 +654,36 @@ local function buildWindowRig(
 		CanCollide = false,
 		Parent = winFolder,
 	})
+	glassPart:SetAttribute("Interactable", true)
 
-	local statusLabel = addLabel(
-		interactAnchor,
-		roomName .. " Window\n[OPEN - EXPOSED]",
-		2.6,
-		Color3.fromRGB(255, 110, 110),
-		UDim2.fromOffset(190, 48)
-	)
+	local prompt = createCustomPrompt({
+		Name = "WindowPrompt",
+		Parent = interactAnchor,
+		ActionText = "Close Window",
+		ObjectText = roomName .. " Window",
+		InteractionId = "window:" .. id,
+		InteractionKind = "Window",
+		TargetId = id,
+		AssetKey = "prop_shelter_window",
+		MaxDistance = 11,
+		CameraFocusTag = "window_closeup_" .. id,
+	})
 
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "WindowPrompt"
-	prompt.ActionText = "Close Window"
-	prompt.ObjectText = roomName .. " Window"
-	prompt.HoldDuration = 0.25
-	prompt.MaxActivationDistance = 11
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = interactAnchor
+	local lockPrompt = createCustomPrompt({
+		Name = "WindowLockPrompt",
+		Parent = interactAnchor,
+		ActionText = "Lock Window",
+		ObjectText = roomName .. " Window Latch",
+		InteractionId = "window_lock:" .. id,
+		InteractionKind = "WindowLock",
+		TargetId = id,
+		AssetKey = "prop_shelter_window",
+		KeyCode = Enum.KeyCode.F,
+		MaxDistance = 11,
+		RequiresMinigame = true,
+		CameraFocusTag = "window_lock_closeup_" .. id,
+		UIOffset = Vector2.new(0, 56),
+	})
 
 	-- Exterior silhouette for nighttime horror encounter
 	local silhouettePos = centerPos + outsideOffset + Vector3.new(0, -1.2, 0)
@@ -616,15 +693,16 @@ local function buildWindowRig(
 		Id = id,
 		RoomName = roomName,
 		Prompt = prompt,
+		LockPrompt = lockPrompt,
 		GlassPart = glassPart,
 		CoverModel = coverModel,
-		StatusLabel = statusLabel,
 		SilhouetteModel = silhouetteModel,
 		WarningLight = warnLight,
 	}
 end
 
-function WorldBuilder.ApplyWindowVisual(rig: WindowRig, windowState: string)
+function WorldBuilder.ApplyWindowVisual(rig: WindowRig, windowState: string, lockState: string?)
+	local isLocked = lockState == "Locked"
 	if windowState == "Open" then
 		rig.GlassPart.Transparency = 0.92
 		rig.GlassPart.CanCollide = false
@@ -634,9 +712,8 @@ function WorldBuilder.ApplyWindowVisual(rig: WindowRig, windowState: string)
 				p.CanCollide = false
 			end
 		end
-		rig.StatusLabel.Text = rig.RoomName .. " Window\n[OPEN - EXPOSED]"
-		rig.StatusLabel.TextColor3 = Color3.fromRGB(255, 95, 95)
 		rig.Prompt.ActionText = "Close Window"
+		rig.Prompt:SetAttribute("ActionLabel", "Close Window")
 	elseif windowState == "Closed" then
 		rig.GlassPart.Transparency = 0.55
 		rig.GlassPart.CanCollide = true
@@ -646,9 +723,8 @@ function WorldBuilder.ApplyWindowVisual(rig: WindowRig, windowState: string)
 				p.CanCollide = false
 			end
 		end
-		rig.StatusLabel.Text = rig.RoomName .. " Window\n[CLOSED - UNCOVERED]"
-		rig.StatusLabel.TextColor3 = Color3.fromRGB(255, 200, 90)
 		rig.Prompt.ActionText = "Cover Window"
+		rig.Prompt:SetAttribute("ActionLabel", "Cover Window")
 	else -- Covered
 		rig.GlassPart.Transparency = 0.55
 		rig.GlassPart.CanCollide = true
@@ -658,10 +734,32 @@ function WorldBuilder.ApplyWindowVisual(rig: WindowRig, windowState: string)
 				p.CanCollide = true
 			end
 		end
-		rig.StatusLabel.Text = rig.RoomName .. " Window\n[COVERED - SAFE]"
-		rig.StatusLabel.TextColor3 = Color3.fromRGB(110, 235, 140)
 		rig.Prompt.ActionText = "Uncover (Day Only)"
+		rig.Prompt:SetAttribute("ActionLabel", "Uncover (Day Only)")
 	end
+
+	local lockLabel = if isLocked then "Unlock Window" else "Lock Window"
+	rig.LockPrompt.ActionText = lockLabel
+	rig.LockPrompt:SetAttribute("ActionLabel", lockLabel)
+	rig.GlassPart:SetAttribute("WindowState", windowState)
+	rig.GlassPart:SetAttribute("LockState", lockState or "Unlocked")
+end
+
+function WorldBuilder.ApplyDoorVisual(rig: DoorRig, openState: string, lockState: string)
+	local isOpen = openState == "Open"
+	local isLocked = lockState == "Locked"
+	rig.Part.CFrame = if isOpen then rig.OpenCFrame else rig.ClosedCFrame
+	rig.Part.CanCollide = not isOpen
+	rig.Part:SetAttribute("OpenState", openState)
+	rig.Part:SetAttribute("LockState", lockState)
+
+	local openAction = if isOpen then "Close Door" elseif isLocked then "Locked" else "Open Door"
+	rig.Prompt.ActionText = openAction
+	rig.Prompt:SetAttribute("ActionLabel", openAction)
+
+	local lockAction = if isLocked then "Unlock Door" else "Lock Door"
+	rig.LockPrompt.ActionText = lockAction
+	rig.LockPrompt:SetAttribute("ActionLabel", lockAction)
 end
 
 function WorldBuilder.SetSilhouetteVisible(rig: WindowRig, visible: boolean, lightBrightness: number)
@@ -674,14 +772,11 @@ function WorldBuilder.SetSilhouetteVisible(rig: WindowRig, visible: boolean, lig
 end
 
 function WorldBuilder.UpdateContainerVisual(rig: ContainerRig, capacity: number, isAccessible: boolean)
-	local restrictText = if rig.AllowedCategories
-		then table.concat(rig.AllowedCategories, "/")
-		else "All Items"
 	if isAccessible then
-		rig.StatusLabel.Text = string.format("%s\n[%s | %d slots]", rig.DisplayName, restrictText, capacity)
 		rig.Prompt.Enabled = true
+		rig.Prompt.ObjectText = string.format("%s (%d slots)", rig.DisplayName, capacity)
+		rig.Prompt:SetAttribute("ObjectLabel", rig.Prompt.ObjectText)
 	else
-		rig.StatusLabel.Text = string.format("%s\n[ROOM UNAVAILABLE]", rig.DisplayName)
 		rig.Prompt.Enabled = false
 	end
 end
@@ -816,23 +911,111 @@ function WorldBuilder.SyncNPCVisuals(world: BuiltWorld, npcRecords: { any })
 	end
 end
 
-local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, { [string]: WindowRig }, { CFrame }, Model?, { BasePart }, TextLabel, { [string]: { Parts: { BasePart }, Label: TextLabel, DisplayName: string } })
+local function buildShelter(root: Folder, origin: Vector3): ({ [string]: ContainerRig }, ProximityPrompt, ProximityPrompt?, { [string]: DoorRig }, { [string]: WindowRig }, ProximityPrompt, Folder, { CFrame }, Model?, { BasePart }, TextLabel, { [string]: { Parts: { BasePart }, Label: TextLabel, DisplayName: string } })
 	local shFolder = Instance.new("Folder")
 	shFolder.Name = "DayOne_Shelter"
 	shFolder.Parent = root
+
+	local roomZonesFolder = Instance.new("Folder")
+	roomZonesFolder.Name = "RoomZones"
+	roomZonesFolder.Parent = shFolder
+
+	-- Create selectable RoomZone bounding volumes for Claude/Astra's architectural upgrade camera
+	for _, rSpec in ipairs(Config.Shelter.Rooms) do
+		if rSpec.Bounds then
+			local cOff = rSpec.Bounds.CenterOffset
+			local sz = rSpec.Bounds.Size
+			local zonePart = makePart({
+				Name = "RoomZone_" .. rSpec.Id,
+				Size = Vector3.new(sz.X, sz.Y, sz.Z),
+				CFrame = CFrame.new(origin + Vector3.new(cOff.X, cOff.Y, cOff.Z)),
+				Color = Color3.fromRGB(120, 170, 210),
+				Transparency = 1,
+				CanCollide = false,
+				Parent = roomZonesFolder,
+			})
+			zonePart:SetAttribute("RoomId", rSpec.Id)
+			zonePart:SetAttribute("FloorId", rSpec.FloorId)
+			zonePart:SetAttribute("RoomType", rSpec.RoomType)
+			zonePart:SetAttribute("DisplayName", rSpec.DisplayName)
+		end
+	end
 
 	local wallH = 12
 	local wallCenterY = 1.1 + wallH / 2 -- 7.1
 	local extWallColor = Color3.fromRGB(172, 168, 158)
 	local intWallColor = Color3.fromRGB(192, 188, 178)
 
-	-- Exterior Yard
-	makePart({
+	-- Exterior Residential Property Ground (Front Lawn, Backyard, Side Yards)
+	local yardGround = makePart({
 		Name = "YardGround",
 		Size = Vector3.new(110, 1, 110),
 		CFrame = CFrame.new(origin + Vector3.new(0, 0, 0)),
 		Color = Color3.fromRGB(64, 78, 58),
 		Parent = shFolder,
+	})
+	yardGround:SetAttribute("PropertyZone", "residential_property")
+
+	-- Front Porch slab (accessible directly through Front Door)
+	local frontPorch = makePart({
+		Name = "FrontPorch",
+		Size = Vector3.new(14, 0.6, 8),
+		CFrame = CFrame.new(origin + Vector3.new(-12, 0.8, 24)),
+		Color = Color3.fromRGB(118, 102, 84),
+		Parent = shFolder,
+	})
+	frontPorch:SetAttribute("PropertyZone", "front_porch")
+
+	-- Low, gapped perimeter fence (gameplay property boundary — NOT supernatural-proof walls!)
+	local fenceColor = Color3.fromRGB(108, 94, 78)
+	local fenceSegments = {
+		-- North backyard fence (with damaged gap in center)
+		{ Pos = Vector3.new(-32, 2.0, -54), Size = Vector3.new(44, 3.0, 0.8) },
+		{ Pos = Vector3.new(32, 2.0, -54), Size = Vector3.new(44, 3.0, 0.8) },
+		-- West & East low side fences (with gaps)
+		{ Pos = Vector3.new(-54, 2.0, -24), Size = Vector3.new(0.8, 3.0, 56) },
+		{ Pos = Vector3.new(-54, 2.0, 32), Size = Vector3.new(0.8, 3.0, 40) },
+		{ Pos = Vector3.new(54, 2.0, -24), Size = Vector3.new(0.8, 3.0, 56) },
+		{ Pos = Vector3.new(54, 2.0, 32), Size = Vector3.new(0.8, 3.0, 40) },
+		-- South front lawn fence (leaving open gateway for Expedition Departure Gate at X = -12)
+		{ Pos = Vector3.new(-38, 2.0, 54), Size = Vector3.new(32, 3.0, 0.8) },
+		{ Pos = Vector3.new(26, 2.0, 54), Size = Vector3.new(56, 3.0, 0.8) },
+	}
+	for idx, seg in ipairs(fenceSegments) do
+		local fPart = makePart({
+			Name = "PerimeterFence_" .. tostring(idx),
+			Size = seg.Size,
+			CFrame = CFrame.new(origin + seg.Pos),
+			Color = fenceColor,
+			Parent = shFolder,
+		})
+		fPart:SetAttribute("AssetKey", "prop_exterior_low_fence")
+		fPart:SetAttribute("SupernaturalProof", false)
+	end
+
+	-- Designated Expedition Departure Gate (only crossing/activating here initiates an expedition!)
+	local expGate = makePart({
+		Name = "ExpeditionDepartureGate",
+		Size = Vector3.new(8, 5, 1.2),
+		CFrame = CFrame.new(origin + Vector3.new(-12, 3.0, 53.5)),
+		Color = Color3.fromRGB(62, 92, 128),
+		Transparency = 0.25,
+		CanCollide = false,
+		Parent = shFolder,
+	})
+	expGate:SetAttribute("Interactable", true)
+	expGate:SetAttribute("PropertyZone", "expedition_gate")
+	expGate:SetAttribute("AssetKey", "prop_exterior_expedition_gate")
+	local expeditionDepartPrompt = createCustomPrompt({
+		Name = "ExpeditionDepartPrompt",
+		Parent = expGate,
+		ActionText = "Depart on Expedition",
+		ObjectText = "Neighborhood Road (Abandoned Suburb)",
+		InteractionId = "expedition:depart_gate",
+		InteractionKind = "ExpeditionGate",
+		TargetId = "abandoned_suburb",
+		AssetKey = "prop_exterior_expedition_gate",
+		MaxDistance = 12,
 	})
 
 	-- House Floor & Roof (48 x 40)
@@ -851,7 +1034,9 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		Parent = shFolder,
 	})
 
-	-- Exterior South Wall (Z = +20) with Front Door at X = -12
+	local doors: { [string]: DoorRig } = {}
+
+	-- Exterior South Wall (Z = +20) with Interactive Front Door at X = -12
 	buildWallWithOpening(
 		shFolder,
 		"ExtSouthWall",
@@ -866,16 +1051,57 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		8,
 		extWallColor
 	)
+	local frontClosedCF = CFrame.new(origin + Vector3.new(-12, 5.05, 20))
+	local frontOpenCF = CFrame.new(origin + Vector3.new(-14.4, 5.05, 17.6)) * CFrame.Angles(0, math.rad(90), 0)
 	local frontDoor = makePart({
 		Name = "FrontExteriorDoor",
 		Size = Vector3.new(4.8, 7.9, 0.5),
-		CFrame = CFrame.new(origin + Vector3.new(-12, 5.05, 20)),
+		CFrame = frontClosedCF,
 		Color = Color3.fromRGB(98, 70, 52),
 		Parent = shFolder,
 	})
-	addLabel(frontDoor, "FRONT DOOR\n(LOCKED)", 1.5, Color3.fromRGB(220, 220, 220), UDim2.fromOffset(140, 38))
+	frontDoor:SetAttribute("DoorId", "front_door")
+	frontDoor:SetAttribute("RoomId", "living_room")
+	frontDoor:SetAttribute("AssetKey", "prop_shelter_front_door")
+	frontDoor:SetAttribute("Interactable", true)
+	local frontOpenPrompt = createCustomPrompt({
+		Name = "DoorOpenPrompt",
+		Parent = frontDoor,
+		ActionText = "Open Door",
+		ObjectText = "Front Door",
+		InteractionId = "door:front_door",
+		InteractionKind = "Door",
+		TargetId = "front_door",
+		AssetKey = "prop_shelter_front_door",
+		MaxDistance = 10,
+	})
+	local frontLockPrompt = createCustomPrompt({
+		Name = "DoorLockPrompt",
+		Parent = frontDoor,
+		ActionText = "Lock Door",
+		ObjectText = "Front Door Lock",
+		InteractionId = "door_lock:front_door",
+		InteractionKind = "DoorLock",
+		TargetId = "front_door",
+		AssetKey = "prop_shelter_front_door",
+		KeyCode = Enum.KeyCode.F,
+		MaxDistance = 10,
+		RequiresMinigame = true,
+		CameraFocusTag = "door_lock_closeup_front_door",
+		UIOffset = Vector2.new(0, 56),
+	})
+	doors.front_door = {
+		Id = "front_door",
+		RoomId = "living_room",
+		DisplayName = "Front Door",
+		Part = frontDoor,
+		ClosedCFrame = frontClosedCF,
+		OpenCFrame = frontOpenCF,
+		Prompt = frontOpenPrompt,
+		LockPrompt = frontLockPrompt,
+	}
 
-	-- Exterior East Wall (X = +24) with Back Door at Z = +10
+	-- Exterior East Wall (X = +24) with Interactive Back Door at Z = +10
 	buildWallWithOpening(
 		shFolder,
 		"ExtEastWall",
@@ -890,14 +1116,55 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		8,
 		extWallColor
 	)
+	local backClosedCF = CFrame.new(origin + Vector3.new(24, 5.05, 10))
+	local backOpenCF = CFrame.new(origin + Vector3.new(21.6, 5.05, 7.6)) * CFrame.Angles(0, math.rad(90), 0)
 	local backDoor = makePart({
 		Name = "BackExteriorDoor",
 		Size = Vector3.new(0.5, 7.9, 4.8),
-		CFrame = CFrame.new(origin + Vector3.new(24, 5.05, 10)),
+		CFrame = backClosedCF,
 		Color = Color3.fromRGB(98, 70, 52),
 		Parent = shFolder,
 	})
-	addLabel(backDoor, "BACK DOOR\n(LOCKED)", 1.5, Color3.fromRGB(220, 220, 220), UDim2.fromOffset(140, 38))
+	backDoor:SetAttribute("DoorId", "back_door")
+	backDoor:SetAttribute("RoomId", "kitchen")
+	backDoor:SetAttribute("AssetKey", "prop_shelter_back_door")
+	backDoor:SetAttribute("Interactable", true)
+	local backOpenPrompt = createCustomPrompt({
+		Name = "DoorOpenPrompt",
+		Parent = backDoor,
+		ActionText = "Open Door",
+		ObjectText = "Back Door",
+		InteractionId = "door:back_door",
+		InteractionKind = "Door",
+		TargetId = "back_door",
+		AssetKey = "prop_shelter_back_door",
+		MaxDistance = 10,
+	})
+	local backLockPrompt = createCustomPrompt({
+		Name = "DoorLockPrompt",
+		Parent = backDoor,
+		ActionText = "Lock Door",
+		ObjectText = "Back Door Lock",
+		InteractionId = "door_lock:back_door",
+		InteractionKind = "DoorLock",
+		TargetId = "back_door",
+		AssetKey = "prop_shelter_back_door",
+		KeyCode = Enum.KeyCode.F,
+		MaxDistance = 10,
+		RequiresMinigame = true,
+		CameraFocusTag = "door_lock_closeup_back_door",
+		UIOffset = Vector2.new(0, 56),
+	})
+	doors.back_door = {
+		Id = "back_door",
+		RoomId = "kitchen",
+		DisplayName = "Back Door",
+		Part = backDoor,
+		ClosedCFrame = backClosedCF,
+		OpenCFrame = backOpenCF,
+		Prompt = backOpenPrompt,
+		LockPrompt = backLockPrompt,
+	}
 
 	-- Exterior West Wall (X = -24) with Living Room Window at Z = +10
 	buildWallWithOpening(
@@ -1003,7 +1270,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 	local blockedRoomBarrierParts: { BasePart } = { blockedDoor, plank1, plank2 }
 	local blockedRoomLabel = addLabel(blockedDoor, "BLOCKED ROOM\n(LOCKED)", 2.2, Color3.fromRGB(255, 185, 110), UDim2.fromOffset(175, 44))
 
-	-- Room Floor Markers / Simple Low-Poly Furniture Placeholders
+	-- Room Floor Markers / Simple Low-Poly Furniture Placeholders (oversized floating labels removed in 0.7.1)
 	-- Living Room (SW)
 	local couch = makePart({
 		Name = "LivingRoomCouch",
@@ -1012,7 +1279,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		Color = Color3.fromRGB(96, 108, 116),
 		Parent = shFolder,
 	})
-	addLabel(couch, "LIVING ROOM", 3.5, Color3.fromRGB(215, 225, 235), UDim2.fromOffset(140, 30))
+	couch:SetAttribute("AssetKey", "prop_furniture_couch")
 
 	-- Kitchen (SE)
 	local kitchenCounter = makePart({
@@ -1022,83 +1289,69 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		Color = Color3.fromRGB(146, 148, 142),
 		Parent = shFolder,
 	})
-	addLabel(kitchenCounter, "KITCHEN", 3.2, Color3.fromRGB(215, 225, 235), UDim2.fromOffset(120, 30))
+	kitchenCounter:SetAttribute("AssetKey", "prop_furniture_kitchen_counter")
 
-	-- Logical Shelter Storage Containers across Ground, Upper, and Basement floors
+	-- Physical Infrastructure Props (preserve stable AssetKeys; Refrigerator acts as ordinary storage without electricity)
+	local refrigeratorPart = makePart({
+		Name = "Prop_Refrigerator",
+		Size = Vector3.new(3.0, 5.4, 3.0),
+		CFrame = CFrame.new(origin + Vector3.new(21.4, 3.8, 3.2)),
+		Color = Color3.fromRGB(214, 218, 222),
+		Parent = shFolder,
+	})
+	refrigeratorPart:SetAttribute("AssetKey", "prop_shelter_refrigerator")
+	refrigeratorPart:SetAttribute("RoomId", "kitchen")
+	refrigeratorPart:SetAttribute("RequiresElectricity", true)
+	refrigeratorPart:SetAttribute("RefrigerationActive", false)
+	refrigeratorPart:SetAttribute("Interactable", true)
+	local refrigeratorPrompt = createCustomPrompt({
+		Name = "RefrigeratorPrompt",
+		Parent = refrigeratorPart,
+		ActionText = "Open Storage (No Power)",
+		ObjectText = "Refrigerator (Ordinary Storage)",
+		InteractionId = "storage:refrigerator",
+		InteractionKind = "Storage",
+		TargetId = "base_storage",
+		AssetKey = "prop_shelter_refrigerator",
+		MaxDistance = 10,
+	})
+
+	-- Non-cluttered decorative/future infrastructure props preserving AssetKeys
+	local decorativeProps = {
+		{ Name = "Prop_FoodCabinet", Pos = Vector3.new(20, 3.1, 17.2), Size = Vector3.new(3.6, 4.0, 2.4), Color = Color3.fromRGB(156, 126, 94), AssetKey = "prop_shelter_food_cabinet" },
+		{ Name = "Prop_WaterContainer", Pos = Vector3.new(4.2, 2.8, 17.2), Size = Vector3.new(3.0, 3.4, 2.8), Color = Color3.fromRGB(76, 124, 166), AssetKey = "prop_shelter_water_container" },
+		{ Name = "Prop_ToolRack", Pos = Vector3.new(-3.2, 2.6, 17.4), Size = Vector3.new(3.6, 3.0, 2.4), Color = Color3.fromRGB(142, 74, 72), AssetKey = "prop_shelter_tool_storage" },
+	}
+	for _, dp in ipairs(decorativeProps) do
+		local p = makePart({
+			Name = dp.Name,
+			Size = dp.Size,
+			CFrame = CFrame.new(origin + dp.Pos),
+			Color = dp.Color,
+			Parent = shFolder,
+		})
+		p:SetAttribute("AssetKey", dp.AssetKey)
+	end
+
+	-- Centralized Base Storage placement (Storage Room, Ground Floor)
 	local containerPlacements = {
-		general_crate = {
+		base_storage = {
 			Pos = Vector3.new(10, 2.6, 8),
-			Size = Vector3.new(4.2, 3.0, 3.2),
+			Size = Vector3.new(4.8, 3.4, 3.2),
 			Color = Color3.fromRGB(136, 104, 68),
-			LabelColor = Color3.fromRGB(150, 240, 175),
-		},
-		food_cabinet = {
-			Pos = Vector3.new(20, 3.1, 17.2),
-			Size = Vector3.new(3.6, 4.0, 2.4),
-			Color = Color3.fromRGB(156, 126, 94),
-			LabelColor = Color3.fromRGB(255, 215, 130),
-		},
-		water_container = {
-			Pos = Vector3.new(4.2, 2.8, 17.2),
-			Size = Vector3.new(3.0, 3.4, 2.8),
-			Color = Color3.fromRGB(76, 124, 166),
-			LabelColor = Color3.fromRGB(145, 210, 255),
-		},
-		refrigerator = {
-			Pos = Vector3.new(21.4, 3.8, 3.2),
-			Size = Vector3.new(3.0, 5.4, 3.0),
-			Color = Color3.fromRGB(214, 218, 222),
-			LabelColor = Color3.fromRGB(185, 235, 255),
-		},
-		tool_storage = {
-			Pos = Vector3.new(-3.2, 2.6, 17.4),
-			Size = Vector3.new(3.6, 3.0, 2.4),
-			Color = Color3.fromRGB(142, 74, 72),
-			LabelColor = Color3.fromRGB(255, 190, 150),
-		},
-		pantry_shelves = {
-			Pos = Vector3.new(32, 2.8, 12),
-			Size = Vector3.new(3.4, 3.8, 2.4),
-			Color = Color3.fromRGB(160, 134, 98),
-			LabelColor = Color3.fromRGB(255, 215, 130),
-		},
-		garage_rack = {
-			Pos = Vector3.new(-32, 2.8, 12),
-			Size = Vector3.new(3.6, 3.4, 2.4),
-			Color = Color3.fromRGB(132, 86, 78),
-			LabelColor = Color3.fromRGB(255, 190, 150),
-		},
-		weapon_storage = {
-			Pos = Vector3.new(-3.2, 16.5, -17.2),
-			Size = Vector3.new(3.4, 4.0, 2.2),
-			Color = Color3.fromRGB(82, 88, 96),
-			LabelColor = Color3.fromRGB(240, 165, 165),
-		},
-		basement_materials_rack = {
-			Pos = Vector3.new(-14, -9.8, 10),
-			Size = Vector3.new(4.0, 3.4, 2.6),
-			Color = Color3.fromRGB(130, 114, 92),
-			LabelColor = Color3.fromRGB(235, 205, 155),
-		},
-		basement_water_tank = {
-			Pos = Vector3.new(0, -9.6, -10),
-			Size = Vector3.new(3.8, 4.0, 3.8),
-			Color = Color3.fromRGB(68, 116, 162),
-			LabelColor = Color3.fromRGB(145, 210, 255),
 		},
 	}
 
 	-- Minimal 3-Floor Graybox Extensions (Upper Floor Y=14, Basement Y=-12, Exterior Yard, Stairs & Locked Barriers)
 	local roomBarriers: { [string]: { Parts: { BasePart }, Label: TextLabel, DisplayName: string } } = {}
 	local function addRoomZone(roomId: string, displayName: string, floorPos: Vector3, floorSize: Vector3, barrierPos: Vector3?, floorColor: Color3)
-		local fl = makePart({
+		makePart({
 			Name = "Floor_" .. roomId,
 			Size = floorSize,
 			CFrame = CFrame.new(origin + floorPos),
 			Color = floorColor,
 			Parent = shFolder,
 		})
-		addLabel(fl, displayName, 4.5, Color3.fromRGB(215, 228, 240), UDim2.fromOffset(170, 34))
 		if barrierPos then
 			local bPart = makePart({
 				Name = "Barrier_" .. roomId,
@@ -1108,7 +1361,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 				Transparency = 0.15,
 				Parent = shFolder,
 			})
-			local bLbl = addLabel(bPart, displayName .. "\n(LOCKED — Lv0)", 1.5, Color3.fromRGB(255, 185, 110), UDim2.fromOffset(175, 42))
+			local bLbl = addLabel(bPart, displayName .. "\n(LOCKED)", 1.5, Color3.fromRGB(255, 185, 110), UDim2.fromOffset(150, 34))
 			roomBarriers[roomId] = { Parts = { bPart }, Label = bLbl, DisplayName = displayName }
 		end
 	end
@@ -1118,23 +1371,21 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 	addRoomZone("garage", "Garage", Vector3.new(-31, 0.8, 12), Vector3.new(12, 0.6, 14), Vector3.new(-25, 4.6, 12), Color3.fromRGB(108, 110, 114))
 
 	-- Functional Stairs Up (Ground -> Upper Floor Y=14.0) & Down (Ground -> Basement Y=-12.0)
-	local stairsUp = makePart({
+	makePart({
 		Name = "StairsToUpperFloor",
 		Size = Vector3.new(5, 0.8, 18),
 		CFrame = CFrame.new(origin + Vector3.new(-18, 7.4, -2)) * CFrame.Angles(math.rad(-36), 0, 0),
 		Color = Color3.fromRGB(122, 102, 82),
 		Parent = shFolder,
 	})
-	addLabel(stairsUp, "STAIRS -> UPPER FLOOR", 3.0, Color3.fromRGB(220, 235, 250), UDim2.fromOffset(175, 32))
 
-	local stairsDown = makePart({
+	makePart({
 		Name = "StairsToBasement",
 		Size = Vector3.new(5, 0.8, 18),
 		CFrame = CFrame.new(origin + Vector3.new(18, -5.6, -2)) * CFrame.Angles(math.rad(36), 0, 0),
 		Color = Color3.fromRGB(98, 98, 102),
 		Parent = shFolder,
 	})
-	addLabel(stairsDown, "STAIRS -> BASEMENT", 3.0, Color3.fromRGB(220, 235, 250), UDim2.fromOffset(175, 32))
 
 	-- Upper Floor Slab (Y = 14.0): Main Bedroom (unlocked), Secondary Bedroom, Guest Bedroom, Office
 	makePart({
@@ -1163,9 +1414,9 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 	addRoomZone("water_reservoir", "Water Reservoir", Vector3.new(0, -11.5, -10), Vector3.new(12, 0.2, 16), Vector3.new(0, -7.8, -2), Color3.fromRGB(78, 102, 124))
 	addRoomZone("reinforced_shelter", "Reinforced Shelter", Vector3.new(14, -11.5, -10), Vector3.new(14, 0.2, 16), Vector3.new(14, -7.8, -2), Color3.fromRGB(84, 86, 92))
 
-	-- Exterior Yard Production Zones (North Yard)
-	addRoomZone("garden_area", "Garden Area", Vector3.new(-14, 0.8, -34), Vector3.new(14, 0.5, 12), Vector3.new(-14, 4.0, -28), Color3.fromRGB(82, 104, 68))
-	addRoomZone("water_collection_area", "Water Collector", Vector3.new(14, 0.8, -34), Vector3.new(14, 0.5, 12), Vector3.new(14, 4.0, -28), Color3.fromRGB(68, 96, 118))
+	-- Exterior Yard Production Zones (North Backyard — NO blocking barriers so players walk freely around backyard!)
+	addRoomZone("garden_area", "Garden Area", Vector3.new(-14, 0.6, -34), Vector3.new(14, 0.3, 12), nil, Color3.fromRGB(82, 104, 68))
+	addRoomZone("water_collection_area", "Water Collector", Vector3.new(14, 0.6, -34), Vector3.new(14, 0.3, 12), nil, Color3.fromRGB(68, 96, 118))
 
 	local containers: { [string]: ContainerRig } = {}
 	local defaultStoragePrompt: ProximityPrompt? = nil
@@ -1181,27 +1432,21 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 				Parent = shFolder,
 			})
 			cPart:SetAttribute("ContainerId", spec.Id)
+			cPart:SetAttribute("RoomId", spec.RoomId)
 			cPart:SetAttribute("AssetKey", spec.AssetKey)
+			cPart:SetAttribute("Interactable", true)
 
-			local restrictText = if spec.AllowedCategories
-				then table.concat(spec.AllowedCategories, "/")
-				else "All Items"
-			local statusLabel = addLabel(
-				cPart,
-				string.format("%s\n[%s | %d slots]", spec.DisplayName, restrictText, spec.Capacity),
-				place.Size.Y / 2 + 1.1,
-				place.LabelColor,
-				UDim2.fromOffset(195, 46)
-			)
-
-			local cPrompt = Instance.new("ProximityPrompt")
-			cPrompt.Name = "ContainerPrompt"
-			cPrompt.ActionText = "Open / Deposit"
-			cPrompt.ObjectText = spec.DisplayName
-			cPrompt.HoldDuration = 0.15
-			cPrompt.MaxActivationDistance = 12
-			cPrompt.RequiresLineOfSight = false
-			cPrompt.Parent = cPart
+			local cPrompt = createCustomPrompt({
+				Name = "ContainerPrompt",
+				Parent = cPart,
+				ActionText = "Open Base Storage",
+				ObjectText = string.format("%s (%d slots)", spec.DisplayName, spec.Capacity),
+				InteractionId = "storage:" .. spec.Id,
+				InteractionKind = "Storage",
+				TargetId = spec.Id,
+				AssetKey = spec.AssetKey,
+				MaxDistance = 12,
+			})
 
 			containers[spec.Id] = {
 				Id = spec.Id,
@@ -1210,15 +1455,14 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 				AllowedCategories = spec.AllowedCategories,
 				Part = cPart,
 				Prompt = cPrompt,
-				StatusLabel = statusLabel,
 			}
-			if spec.Id == "general_crate" then
+			if spec.Id == Config.PrimaryStorageContainerId or not defaultStoragePrompt then
 				defaultStoragePrompt = cPrompt
 			end
 		end
 	end
 
-	assert(defaultStoragePrompt ~= nil, "general_crate container must be configured in Config.Containers")
+	assert(defaultStoragePrompt ~= nil, "base_storage container must be configured in Config.Containers")
 	local storagePrompt = defaultStoragePrompt :: ProximityPrompt
 
 	-- Bedroom (NW)
@@ -1229,7 +1473,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		Color = Color3.fromRGB(118, 128, 144),
 		Parent = shFolder,
 	})
-	addLabel(bed, "BEDROOM", 3.2, Color3.fromRGB(215, 225, 235), UDim2.fromOffset(120, 30))
+	bed:SetAttribute("AssetKey", "prop_furniture_bed")
 
 	-- NPC placeholder container (populated dynamically by WorldBuilder.SyncNPCVisuals from SurvivorRegistry)
 	local companionModel: Model? = nil
@@ -1265,7 +1509,7 @@ local function buildShelter(root: Folder, origin: Vector3): ({ [string]: Contain
 		CFrame.new(origin + Vector3.new(-8, 3.5, 6), origin + Vector3.new(-20, 3.5, 10)),
 	}
 
-	return containers, storagePrompt, windows, spawns, companionModel, blockedRoomBarrierParts, blockedRoomLabel, roomBarriers
+	return containers, storagePrompt, refrigeratorPrompt, doors, windows, expeditionDepartPrompt, roomZonesFolder, spawns, companionModel, blockedRoomBarrierParts, blockedRoomLabel, roomBarriers
 end
 
 -- Version 0.6.0: Minimal Graybox Physical Expedition Site (Abandoned Suburban Property)
@@ -1368,15 +1612,17 @@ local function buildExpeditionSuburb(root: Folder, origin: Vector3): (Folder, { 
 		Color = Color3.fromRGB(58, 118, 86),
 		Parent = expFolder,
 	})
-	addLabel(returnGate, "RETURN TO SHELTER [E]", 3.6, Color3.fromRGB(165, 255, 185))
-	local returnPrompt = Instance.new("ProximityPrompt")
-	returnPrompt.ActionText = "Return to Shelter"
-	returnPrompt.ObjectText = "Expedition Exit"
-	returnPrompt.KeyboardKeyCode = Enum.KeyCode.E
-	returnPrompt.MaxActivationDistance = 12
-	returnPrompt.HoldDuration = 0.2
-	returnPrompt.RequiresLineOfSight = false
-	returnPrompt.Parent = returnGate
+	returnGate:SetAttribute("Interactable", true)
+	local returnPrompt = createCustomPrompt({
+		Name = "ReturnToShelterPrompt",
+		Parent = returnGate,
+		ActionText = "Return to Shelter",
+		ObjectText = "Expedition Exit",
+		InteractionId = "expedition:return_gate",
+		InteractionKind = "ExpeditionGate",
+		TargetId = "shelter_return",
+		MaxDistance = 12,
+	})
 
 	-- Finite physical loot pickups
 	local pickupsFolder = Instance.new("Folder")
@@ -1400,15 +1646,22 @@ local function buildExpeditionSuburb(root: Folder, origin: Vector3): (Folder, { 
 			part:SetAttribute("ItemId", def.Id)
 			part:SetAttribute("AssetKey", def.AssetKey)
 			part:SetAttribute("IsExpeditionPickup", true)
+			part:SetAttribute("Interactable", true)
 
-			local prompt = Instance.new("ProximityPrompt")
-			prompt.ActionText = "Scavenge"
-			prompt.ObjectText = def.DisplayName
-			prompt.KeyboardKeyCode = Enum.KeyCode.E
-			prompt.MaxActivationDistance = 10
-			prompt.HoldDuration = 0.15
-			prompt.RequiresLineOfSight = false
-			prompt.Parent = part
+			local portionNote = if (def.ResourceUnits or 1) > 1
+				then string.format("%s (%d portions)", def.DisplayName, def.ResourceUnits)
+				else def.DisplayName
+			createCustomPrompt({
+				Name = "ScavengePrompt",
+				Parent = part,
+				ActionText = "Scavenge",
+				ObjectText = portionNote,
+				InteractionId = "exp_pickup:" .. pickupId,
+				InteractionKind = "Pickup",
+				TargetId = pickupId,
+				AssetKey = def.AssetKey,
+				MaxDistance = 10,
+			})
 		end
 	end
 
@@ -1457,7 +1710,7 @@ function WorldBuilder.BuildAll(): BuiltWorld
 	)
 
 	local pickupsFolder, smSpawns = buildSupermarket(root, smOrigin)
-	local containers, storagePrompt, windows, shSpawns, soloCompanion, blockedParts, blockedLabel, roomBarriers = buildShelter(root, shOrigin)
+	local containers, storagePrompt, refrigeratorPrompt, doors, windows, expeditionDepartPrompt, roomZonesFolder, shSpawns, soloCompanion, blockedParts, blockedLabel, roomBarriers = buildShelter(root, shOrigin)
 	local expPickupsFolder, expSpawns, expReturnPrompt = buildExpeditionSuburb(root, expOrigin)
 
 	return {
@@ -1467,10 +1720,14 @@ function WorldBuilder.BuildAll(): BuiltWorld
 		PickupsFolder = pickupsFolder,
 		DroppedItemsFolder = droppedItemsFolder,
 		NPCsFolder = npcsFolder,
+		RoomZonesFolder = roomZonesFolder,
 		ShelterOrigin = shOrigin,
 		Containers = containers,
 		StoragePrompt = storagePrompt,
+		RefrigeratorPrompt = refrigeratorPrompt,
+		Doors = doors,
 		Windows = windows,
+		ExpeditionDepartPrompt = expeditionDepartPrompt,
 		BlockedRoomBarrierParts = blockedParts,
 		BlockedRoomLabel = blockedLabel,
 		RoomBarriers = roomBarriers,

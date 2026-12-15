@@ -55,6 +55,11 @@ local function createInitialWindows(): { [string]: WindowInfo }
 end
 
 function MatchStateLogic.GetPhaseDuration(phase: string, devFastMode: boolean, config: any, threatsEnabled: boolean?): number
+	if phase == config.Phases.DawnRation and config.Rationing then
+		return if devFastMode
+			then (config.Rationing.DevFallbackTimeoutSeconds or 20)
+			else (config.Rationing.FallbackTimeoutSeconds or 60)
+	end
 	if phase == config.Phases.Night and threatsEnabled == false and config.Sandbox then
 		return if devFastMode
 			then (config.Sandbox.DevSandboxNightDuration or 5)
@@ -201,11 +206,15 @@ end
 
 function MatchStateLogic.SetPhase(state: MatchState, nextPhase: string, config: any)
 	state.Phase = nextPhase
-	if nextPhase == config.Phases.Day then
+	if nextPhase == config.Phases.DawnRation then
 		if state.DayNumber < 1 then
 			state.DayNumber = 1
 		end
 		state.DayBoundaryResolved = false
+	elseif nextPhase == config.Phases.Day then
+		if state.DayNumber < 1 then
+			state.DayNumber = 1
+		end
 	elseif nextPhase == config.Phases.MatchEnd then
 		state.PhaseTimeRemaining = 0
 		state.PhaseTotalDuration = 0
@@ -214,6 +223,15 @@ function MatchStateLogic.SetPhase(state: MatchState, nextPhase: string, config: 
 	local duration = MatchStateLogic.GetPhaseDuration(nextPhase, state.DevFastMode, config, state.SupernaturalThreatsEnabled)
 	state.PhaseTimeRemaining = duration
 	state.PhaseTotalDuration = duration
+end
+
+function MatchStateLogic.CompleteDawnRation(state: MatchState, config: any): boolean
+	if state.Phase ~= config.Phases.DawnRation then
+		return false
+	end
+	state.DayBoundaryResolved = true
+	MatchStateLogic.SetPhase(state, config.Phases.Day, config)
+	return true
 end
 
 function MatchStateLogic.EndMatch(state: MatchState, outcome: "Victory" | "Defeat", reason: string, config: any)
@@ -228,6 +246,8 @@ export type StepEvents = {
 	PhaseChangedTo: string?,
 	ResolveDailyBoundary: boolean,
 	DawnStarted: boolean,
+	DawnRationStarted: boolean,
+	DawnRationFallbackTriggered: boolean,
 	NewDayNumber: number?,
 	ThreatEvent: string?, -- "WarningStarted" | "KnockingBlocked" | "Repelled" | "Breached"
 	MatchEnded: ("Victory" | "Defeat")?,
@@ -238,6 +258,8 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 		PhaseChangedTo = nil,
 		ResolveDailyBoundary = false,
 		DawnStarted = false,
+		DawnRationStarted = false,
+		DawnRationFallbackTriggered = false,
 		NewDayNumber = nil,
 		ThreatEvent = nil,
 		MatchEnded = nil,
@@ -308,17 +330,19 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 	-- Phase transition when timer reaches zero
 	if state.PhaseTimeRemaining <= 0 then
 		if state.Phase == config.Phases.DayZero then
-			MatchStateLogic.SetPhase(state, config.Phases.Day, config)
-			events.PhaseChangedTo = config.Phases.Day
+			state.DayNumber = 1
+			MatchStateLogic.SetPhase(state, config.Phases.DawnRation, config)
+			events.PhaseChangedTo = config.Phases.DawnRation
+			events.DawnRationStarted = true
+			events.NewDayNumber = 1
+		elseif state.Phase == config.Phases.DawnRation then
+			-- Timeout fallback: signal server to auto-confirm so match never stalls
+			events.DawnRationFallbackTriggered = true
 		elseif state.Phase == config.Phases.Day then
 			MatchStateLogic.SetPhase(state, config.Phases.Sunset, config)
 			events.PhaseChangedTo = config.Phases.Sunset
 		elseif state.Phase == config.Phases.Sunset then
-			-- Resolve daily food & water boundary once at dusk (Sunset -> Night)
-			if not state.DayBoundaryResolved then
-				state.DayBoundaryResolved = true
-				events.ResolveDailyBoundary = true
-			end
+			-- 0.7.1: Daily survival boundary now resolves once at Dawn Rationing (NOT at dusk), preventing double-charging!
 			MatchStateLogic.SetPhase(state, config.Phases.Night, config)
 			events.PhaseChangedTo = config.Phases.Night
 		elseif state.Phase == config.Phases.Night then
@@ -338,11 +362,12 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 				)
 				events.MatchEnded = "Victory"
 			else
-				-- Natural multi-day Dawn transition!
+				-- Natural multi-day Dawn transition -> DawnRation phase!
 				state.DayNumber += 1
-				MatchStateLogic.SetPhase(state, config.Phases.Day, config)
-				events.PhaseChangedTo = config.Phases.Day
+				MatchStateLogic.SetPhase(state, config.Phases.DawnRation, config)
+				events.PhaseChangedTo = config.Phases.DawnRation
 				events.DawnStarted = true
+				events.DawnRationStarted = true
 				events.NewDayNumber = state.DayNumber
 			end
 		end

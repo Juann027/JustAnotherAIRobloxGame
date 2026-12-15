@@ -6,9 +6,9 @@ description: Existing Luau/Rojo architecture, server authority, RemoteEvent vali
 # Roblox Systems Skill
 
 ## Architecture (`default.project.json`)
-- `src/shared/` -> `ReplicatedStorage.Shared`: Pure Luau modules (`Config`, `ItemCatalog`, `InventoryLogic`, `ShelterLogic`, `SurvivalLogic`, `MatchStateLogic`) runnable in both Roblox and Lune.
-- `src/server/` -> `ServerScriptService.Server`: `WorldBuilder` (procedural graybox/placeholders with stable `AssetKey`/IDs) and `GameManager.server.luau` (authoritative loop & remotes).
-- `src/client/` -> `StarterPlayerScripts.Client`: `HUDController.client.luau` (thin client renderer + remote dispatch).
+- `src/shared/` -> `ReplicatedStorage.Shared`: Pure Luau modules (`Config`, `ItemCatalog`, `InventoryLogic`, `ShelterLogic`, `SurvivalLogic`, `SurvivorRegistry`, `MatchStateLogic`, `ProductionLogic`, `ExpeditionLogic`, `TradeLogic`, `DoorWindowLogic`, `RationLogic`) runnable in both Roblox and Lune.
+- `src/server/` -> `ServerScriptService.Server`: `WorldBuilder` (procedural graybox/placeholders with stable `AssetKey`/IDs, `ProximityPromptStyle.Custom`, `HoldDuration = 0`, and `RoomZones`) and `GameManager.server.luau` (authoritative loop & remotes).
+- `src/client/` -> `StarterPlayerScripts.Client`: `HUDController.client.luau` (thin client renderer, minimal custom interaction prompt fallback + object highlight, and remote dispatch).
 
 ## Server Authority & Security
 - **Single Source of Truth**: Server owns all inventory stacks, containers, reservations, shelter room states, host authority, and match phases. Clients receive derived snapshots via `StateSync`.

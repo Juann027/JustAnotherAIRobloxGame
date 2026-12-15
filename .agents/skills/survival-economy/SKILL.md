@@ -5,12 +5,12 @@ description: Food/water consumption rules, resource acquisition and sinks, NPC u
 
 # Survival Economy Skill
 
-## Core Rules (Authoritative in `Config.luau` & `SurvivalLogic.luau`)
-- **Daily Demand**: 1 Food unit and 1 Water unit per survivor (human or NPC) per day.
-- **Independent Penalties**: 1 missed Food day = -30% MaxHealth; 1 missed Water day = -40% MaxStamina; 2 consecutive missed days in either category = death. Consuming restores the affected cap.
-- **Portion Preservation**: Multi-portion items (`emergency_ration` = 2 Food, `water_gallon` = 2 Water) preserve unused portions when consumed.
+## Core Rules (Authoritative in `Config.luau`, `ItemCatalog.luau` & `SurvivalLogic.luau`)
+- **Daily Demand**: 1 Food portion and 1 Water portion per survivor (human or NPC) per day, distributed during the mandatory host-controlled **Dawn Rationing** phase (including Day 1). Ordinary manual Eat/Drink HUD actions and backpack consumption bypasses are disabled.
+- **Two-Person Standard Items (0.7.1)**: Standard food/water items (`canned_beans`, `canned_soup`, `water_bottle`) supply **2** individual survivor portions; larger packs (`emergency_ration`, `water_gallon`) supply **3** portions; produced items (`fresh_vegetables`, `collected_water`) supply **1** portion each. Unused portions are always preserved.
+- **Independent Penalties**: 1 missed Food day = -30% MaxHealth; 1 missed Water day = -40% MaxStamina; 2 consecutive missed days in either category = death. Consuming restores the affected cap. Daily survival consequences resolve once on Dawn Ration confirmation, immediately before renewing daily labor Energy.
 - **Luxury vs Food**: Luxury (`chocolate_bar`, `coffee_tin`, `candy_pack`) is a high-value barter resource, never ordinary Food.
-- **Energy**: Daily labor budget for 0.4.0+ (home vs expedition pools), NOT a physical inventory item and NOT sprint stamina.
+- **Energy**: Daily labor budget (home vs expedition pools), NOT a physical inventory item and NOT sprint stamina.
 
 ## Resource Flow & Sinks
 - **Initial Acquisition**: Day 0 supermarket (24 physical pickups; predominantly Food/Water, plus Tools, Weapons, Luxury, Materials) constrained by 8-slot backpacks (stackable consumables, non-stackable tools/weapons).

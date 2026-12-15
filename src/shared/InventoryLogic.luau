@@ -632,6 +632,114 @@ function InventoryLogic.AddItemToContainer(
 	return true, string.format("Stored %s x%d in %s", if def then def.DisplayName else itemId, quantity, container.DisplayName)
 end
 
+function InventoryLogic.GetPrimaryContainerId(state: InventoryState): string?
+	if state.Containers.base_storage then
+		return "base_storage"
+	end
+	return state.ContainerOrder[1]
+end
+
+export type OverflowTransferResult = {
+	TransferredStacks: number,
+	OverflowStacks: number,
+	OverflowItemIds: { string },
+	Message: string,
+}
+
+-- Safe context-transition transfer (Day 0 arrival / Expedition return):
+-- Moves every fitting stack from player's backpack into centralized base storage;
+-- any overflow remains safely in the player's backpack (zero item loss or duplication).
+function InventoryLogic.TransferAllBackpackToBaseWithOverflow(
+	state: InventoryState,
+	playerKey: string,
+	baseContainerId: string?,
+	catalog: ItemCatalogLike
+): OverflowTransferResult
+	local targetId = baseContainerId or InventoryLogic.GetPrimaryContainerId(state)
+	local bp = state.PlayerBackpacks[playerKey]
+	if not bp or not targetId or not state.Containers[targetId] then
+		return {
+			TransferredStacks = 0,
+			OverflowStacks = 0,
+			OverflowItemIds = {},
+			Message = "Invalid backpack or base storage",
+		}
+	end
+
+	local transferred = 0
+	local overflow = 0
+	local overflowIds: { string } = {}
+
+	local snapshot = {}
+	for _, e in ipairs(bp.Entries) do
+		table.insert(snapshot, { EntryId = e.EntryId, ItemId = e.ItemId, Quantity = e.Quantity })
+	end
+
+	for _, info in ipairs(snapshot) do
+		local ok = InventoryLogic.TransferBackpackToContainer(
+			state,
+			playerKey,
+			targetId,
+			info.EntryId,
+			info.Quantity,
+			catalog
+		)
+		if ok then
+			transferred += 1
+		else
+			-- Try moving individual items from the stack if partial fit is possible
+			local movedAny = false
+			for _ = 1, info.Quantity do
+				-- Re-locate current entry by EntryId
+				local idx = findEntryIndex(bp.Entries, info.EntryId)
+				if not idx then
+					break
+				end
+				local oneOk = InventoryLogic.TransferBackpackToContainer(
+					state,
+					playerKey,
+					targetId,
+					info.EntryId,
+					1,
+					catalog
+				)
+				if oneOk then
+					movedAny = true
+				else
+					break
+				end
+			end
+			if movedAny then
+				transferred += 1
+			end
+			if findEntryIndex(bp.Entries, info.EntryId) ~= nil then
+				overflow += 1
+				table.insert(overflowIds, info.ItemId)
+			end
+		end
+	end
+
+	local msg: string
+	if transferred == 0 and overflow == 0 then
+		msg = "Backpack was empty"
+	elseif overflow > 0 then
+		msg = string.format(
+			"Transferred %d stack(s) to Base Storage (%d overflow stack(s) kept safely in your backpack)",
+			transferred,
+			overflow
+		)
+	else
+		msg = string.format("Transferred %d stack(s) to Base Storage", transferred)
+	end
+
+	return {
+		TransferredStacks = transferred,
+		OverflowStacks = overflow,
+		OverflowItemIds = overflowIds,
+		Message = msg,
+	}
+end
+
 -- Convenience: deposit all eligible items from player's backpack into container
 function InventoryLogic.DepositAllBackpackToContainer(
 	state: InventoryState,

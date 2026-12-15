@@ -18,12 +18,17 @@ Never collapse independent room properties into one mutually exclusive enum. Tra
 - **Exposure / Safety**: Derived directly from associated windows (`Open` or `Closed` uncovered = exposed at night; `Covered` = safe). One authoritative source shared with `MatchStateLogic`.
 - **Functional Availability**: Derived from `Unlocked` AND `Condition ~= "Unusable"` (and room-specific safety rules).
 
-## Room Functions & Container Coupling
-- Every shelter container belongs to a `RoomId` (`living_room`, `kitchen`, `bedroom`, `blocked_room`).
+## Room Functions & Centralized Storage (Updated 0.7.1)
+- Gameplay-facing shelter storage uses **ONE centralized shared base inventory** (`base_storage`) associated with the dedicated `storage_room` (Ground Floor, starts unlocked).
+- Shelter production, trading, dawn rationing, repairs, and construction all draw from and store into the same authoritative `base_storage` inventory.
+- Existing cabinets, shelves, and the refrigerator remain physical props/infrastructure with stable `AssetKey`s; the refrigerator provides no active refrigeration benefit while electricity is unavailable.
+- Room upgrades (`pantry`, `garage`, `kitchen`, `living_room`, `bedroom`, `materials_storage`, `water_reservoir`, `general_storage_expansion`) expand `base_storage` capacity or provide occupancy/defense/workshop benefits so no upgrade is useless.
 - Containers inside unavailable/locked rooms cannot be accessed, withdrawn from, deposited into, or consumed from; stored items are **never silently deleted**.
 - Distinguish **Total**, **Accessible**, **Reserved**, and **Inaccessible** shelter stock.
 - If a room becomes unavailable while items inside it are reserved, prevent committing that reservation until the room is restored (preserving item conservation).
 - Container capacity upgrades preserve existing items; capacity reductions never destroy overflow items.
+- **Property Access**: The shelter encompasses the entire residential property (interior + front porch + front lawn + backyard + exterior garden + water collection area). Players move freely across the property as part of the `Home` team without starting an expedition.
+- **Upgrade Camera Hooks**: Expose stable `FloorId`, `RoomId`, world `Bounds`, `RoomZones` geometry references, next-level specs, and active project state for Claude/Astra's architectural room-selection camera UI.
 
 ## Occupancy & Upgrades
 - **Occupancy**: Solo starts with 1 companion NPC (included in baseline, no expansion required); multiplayer starts with 0 NPCs; +1 additional NPC capacity per 2 qualifying unlocked rooms (configurable baseline in `Config.luau`).
