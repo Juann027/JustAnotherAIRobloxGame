@@ -1,6 +1,22 @@
 # Status and handoff
 
-## Current milestone
+## Current milestone — 0.7.3 Survival Dossier
+
+Branch `phase/0.7.3-ui-experience` stacks on PR #9 at `9bd280d`. Client-only changes preserve the authored map, remotes, seven-day balance and 14/19 movement. No publish or merge.
+
+- **Play** — I or B opens supplies, R people, H rooms and production, T travel and barter. The dossier button works without a keyboard. Close with × or Backspace. Motion preference lasts for the session. F8 is restricted to authorized developers. Dawn takes priority and follows the server draft and timeout.
+- **Structure** — HUDController owns one StateSync subscription, input, focus, vitals and modal lifetime. DossierViews reads snapshots and passes action payloads back. DossierUI holds tokens and components. See [.agents/skills/survival-ui](../.agents/skills/survival-ui/SKILL.md).
+- **Assets** — inspected the four supplied archives. Only four default Kenney CC0 keycaps and their license are staged under `assets/prompts`. After owner-approved upload map keyboard_e/f and xbox_button_x/y to E/F/X/Y in HUDController.glyphs. Empty values use text keycaps. ItemId stamps are provisional. No uploads. StaminaFeedbackEvent remains the hook for future breathing audio.
+- **Checks** — Lune 30 passed, 0 failed. Compiled 23 Luau files including tools and tests. Rojo built the default project. [18 Studio Play captures](screenshots/0.7.3/) span several passes, including interim wording.
+- **Single-client MCP** — tested the desktop viewport at 1666×636. Used keyboard, pointer, Humanoid movement and camera positioning in Play. Collected water and chocolate, left one water portion after dawn, packed it and traded chocolate for beans. Returned with nails, toolbox and planks. Inspected reservations and completed storage L2 with two workers (48 → 56 slots). Tested crew assignment, sprint recovery, E/F, sunset, night, second dawn and developer restart. No game script errors observed. Studio logged unrelated plugin icon warnings.
+- **Fixes during QA** — a native prompt could intercept modal clicks near a door. Suspend ProximityPromptService and the gameplay input context while open, then restore both. Retested next to a pickup and door. I needed priority over camera zoom. Post-dawn deprivation now uses consecutive missed days because consumption counters reset at resolution. NPC travel reads Survival.IsAlive.
+- **Coverage limits** — iPhone 17 Pro landscape simulation covered HUD and opening an empty backpack only. No physical mobile, gamepad or live two-client validation. Non-host sync, recruitment, repairs, production and death still need live matrix coverage. No full seven-day playthrough. Existing upper hall, stairs, L2/L3 art, FBX and CI gaps remain.
+
+### 0.7.4 handoff
+
+Keep modal ownership in HUDController.open. It leaves the default camera in control today. Add cinematic entry and cleanup there for all close paths, including forced phase changes. Drive the floor view from Shelter.Floors, CameraAnchorOffset and selected room Bounds/GeometryZoneName. Reuse the interaction hook for locks. Verify two-client host succession and input restoration before release.
+
+## Previous milestone — 0.7.2
 - **0.7.2 — Environment, Movement & Interaction Rework**: implemented on branch `phase/0.7.2-environment-rework` (stacked on 0.7.1, commit `fec76ec`, PR #8). Not merged, not published.
 
 ## 0.7.2 — what changed
