@@ -322,9 +322,7 @@ runTest("MatchStateLogic phase cycle and clean Reset still hold", function()
 	assertEq(toDawn.PhaseChangedTo, "DawnRation", "DayZero -> DawnRation")
 	assertEq(toDawn.DawnRationStarted, true, "DawnRationStarted fired")
 	assertEq(MatchStateLogic.CompleteDawnRation(m, Config), true, "DawnRation -> Day")
-	MatchStateLogic.InteractWindow(m, "living_room_window")
-	MatchStateLogic.InteractWindow(m, "living_room_window")
-	MatchStateLogic.InteractWindow(m, "bedroom_window")
+	assertEq(DoorWindowLogic.ToggleWindowOpen(m, nil, "living_room_window"), true, "E closes the open window")
 	assertEq(MatchStateLogic.Step(m, Config.PhaseDurations.Day, Config).PhaseChangedTo, "Sunset", "Day -> Sunset")
 	local toNight = MatchStateLogic.Step(m, Config.PhaseDurations.Sunset, Config)
 	assertEq(toNight.PhaseChangedTo, "Night", "Sunset -> Night")
@@ -357,10 +355,12 @@ runTest("Shelter orthogonal room state, night exposure gating, and container acc
 	assertEq(ShelterLogic.IsRoomExposed(sh, "living_room", m), true, "living_room exposed at night")
 	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), false, "exposed room unavailable at night")
 
-	-- Covering Living Room window restores availability via single source of truth
-	MatchStateLogic.InteractWindow(m, "living_room_window") -- Open -> Closed
-	MatchStateLogic.InteractWindow(m, "living_room_window") -- Closed -> Covered
-	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), true, "living_room accessible once window covered")
+	-- 0.7.3.1: closing alone does not protect; only a built window_barricade does
+	DoorWindowLogic.ToggleWindowOpen(m, sh, "living_room_window") -- Open -> Closed
+	assertEq(ShelterLogic.IsRoomExposed(sh, "living_room", m), true, "closed but unbarricaded window still exposed")
+	sh.Defenses["window_barricade:living_room_window"] =
+		{ Id = "window_barricade:living_room_window", DefenseKind = "window_barricade", TargetId = "living_room_window", Level = 1, Condition = "Intact" }
+	assertEq(ShelterLogic.IsRoomFunctionallyAvailable(sh, "living_room", m), true, "living_room accessible once window barricaded")
 end)
 
 runTest("Unavailable room blocks container access & reservation commit without losing stored items", function()
@@ -1139,18 +1139,13 @@ runTest("0.7.1 Door & Window Interaction Foundation: openable exterior doors, lo
 	-- Locking minigame Start -> Cancel leaves door clean; Start -> Complete locks door & blocks opening
 	assertEq(DoorWindowLogic.StartInteraction(dw, "p1", "Door", "front_door", "Lock", 1, m), true, "p1 starts locking front_door")
 	assertEq(DoorWindowLogic.StartInteraction(dw, "p2", "Door", "front_door", "Lock", 1.5, m), false, "p2 blocked while p1 is locking")
-	assertEq(DoorWindowLogic.CancelInteraction(dw, "p1", "Door", "front_door"), true, "p1 cancels lock interaction")
+	assertEq(DoorWindowLogic.CancelInteraction(dw, "p1", "Door", "front_door", m), true, "p1 cancels lock interaction")
 	assertEq(dw.Doors.front_door.LockState, "Unlocked", "door stays unlocked on cancel")
 
 	assertEq(DoorWindowLogic.StartInteraction(dw, "p1", "Door", "front_door", "Lock", 2, m), true, "p1 restarts lock")
-	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Door", "front_door", true, m), true, "p1 completes lock")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Door", "front_door", 4, 1.2, m), true, "p1 completes lock")
 	assertEq(dw.Doors.front_door.LockState, "Locked", "front_door is Locked")
-	assertEq(DoorWindowLogic.ToggleDoorOpen(dw, "front_door"), false, "locked front_door cannot be opened")
-
-	-- Window cover lifecycle stays synced with MatchStateLogic.Windows (single source of truth)
-	assertEq(DoorWindowLogic.StartInteraction(dw, "p1", "Window", "living_room_window", "Cover", 3, m), true, "start cover window")
-	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Window", "living_room_window", true, m), true, "complete cover window")
-	assertEq(m.Windows.living_room_window.State, "Covered", "MatchStateLogic.Windows updated via single source of truth")
+	assertEq(DoorWindowLogic.ToggleDoorOpen(dw, "front_door", m), false, "locked front_door cannot be opened")
 end)
 
 runTest("0.7.1 Movement speeds, room camera metadata, and full 3-day Dawn Ration survival match", function()
@@ -1195,6 +1190,244 @@ runTest("0.7.1 Movement speeds, room camera metadata, and full 3-day Dawn Ration
 	end
 	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Food, 0, "exact 6F consumed over 3 days")
 	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Water, 0, "exact 6W consumed over 3 days")
+end)
+
+-- 15. 0.7.3.1 Technical stabilization regressions (M1, J1-J4, C1-C8, S1-S5)
+local WindowProtection = require("../src/shared/WindowProtection")
+local fs = require("@lune/fs")
+
+runTest("0.7.3.1 J4: one window protection evaluation (open/closed/locked/barricaded/damaged/unusable)", function()
+	local win = { Id = "living_room_window", OpenState = "Open", LockState = "Unlocked", Condition = "Intact" }
+	local defs: any = {}
+	assertEq(WindowProtection.Evaluate(win, defs).Protection, "Exposed", "open = Exposed")
+	win.OpenState = "Closed"
+	assertEq(WindowProtection.Evaluate(win, defs).Protection, "Closed", "closed = Closed")
+	assertEq(WindowProtection.IsSafeAtNight(win, defs), false, "closed alone is not night-safe")
+	win.LockState = "Locked"
+	assertEq(WindowProtection.Evaluate(win, defs).Protection, "Locked", "locked = Locked")
+	assertEq(WindowProtection.IsSafeAtNight(win, defs), false, "lock alone is not night-safe")
+	defs["window_barricade:living_room_window"] = { Level = 1, Condition = "Damaged" }
+	assertEq(WindowProtection.IsSafeAtNight(win, defs), true, "damaged barricade still protects")
+	defs["window_barricade:living_room_window"].Condition = "Unusable"
+	assertEq(WindowProtection.IsSafeAtNight(win, defs), false, "unusable barricade does not protect")
+	-- Room exposure and the window payload use the same answer
+	local sh = ShelterLogic.New(Config)
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Night", Config)
+	sh.Defenses["window_barricade:living_room_window"] = { Id = "x", DefenseKind = "window_barricade", TargetId = "living_room_window", Level = 1, Condition = "Damaged" }
+	assertEq(ShelterLogic.IsRoomExposed(sh, "living_room", m), false, "room exposure agrees with WindowProtection")
+	local payload = DoorWindowLogic.BuildPayload(DoorWindowLogic.New(), m, sh, MatchStateLogic.WindowOrder)
+	local found = false
+	for _, w in payload.Windows do
+		if w.Id == "living_room_window" then
+			found = true
+			assertEq(w.Protection, "Barricaded", "payload protection agrees")
+			assertEq(w.IsSafeAtNight, true, "payload night safety agrees")
+		end
+	end
+	assertTrue(found, "living_room_window in payload")
+end)
+
+runTest("0.7.3.1 J1-J3: E never opens a locked or barricaded window, F lock closes it, no free Cover state", function()
+	local dw = DoorWindowLogic.New()
+	local sh = ShelterLogic.New(Config)
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+	local win = m.Windows.living_room_window
+	assertEq(win.OpenState, "Open", "living room window starts open")
+	-- F on an open window: Lock closes and locks it
+	local okS, _, token = DoorWindowLogic.StartInteraction(dw, "p1", "Window", "living_room_window", "Lock", 10, m)
+	assertEq(okS, true, "start lock")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Window", "living_room_window", 11.5, Config.DoorWindow.LockDurationSeconds, m, token), true, "complete lock")
+	assertEq(win.OpenState, "Closed", "locking closes the window")
+	assertEq(win.LockState, "Locked", "window locked")
+	-- E on a locked window is refused, state unchanged
+	assertEq(DoorWindowLogic.ToggleWindowOpen(m, sh, "living_room_window"), false, "E cannot open a locked window")
+	assertEq(win.OpenState, "Closed", "still closed")
+	-- Unlock, then a barricade also blocks opening
+	local _, _, t2 = DoorWindowLogic.StartInteraction(dw, "p1", "Window", "living_room_window", "Unlock", 20, m)
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Window", "living_room_window", 22, Config.DoorWindow.LockDurationSeconds, m, t2), true, "unlock")
+	sh.Defenses["window_barricade:living_room_window"] = { Id = "x", DefenseKind = "window_barricade", TargetId = "living_room_window", Level = 1, Condition = "Intact" }
+	assertEq(DoorWindowLogic.ToggleWindowOpen(m, sh, "living_room_window"), false, "E cannot open a barricaded window")
+	sh.Defenses["window_barricade:living_room_window"] = nil
+	assertEq(DoorWindowLogic.ToggleWindowOpen(m, sh, "living_room_window"), true, "E opens an unlocked unbarricaded window")
+	-- The only lock actions are Lock/Unlock; the old free Cover/Uncover path is gone
+	assertEq(DoorWindowLogic.StartInteraction(dw, "p1", "Window", "living_room_window", "Cover" :: any, 30, m), false, "Cover action rejected")
+	assertEq(MatchStateLogic.InteractWindow, nil, "MatchStateLogic.InteractWindow removed")
+	for _, st in Config.WindowStates do
+		assertTrue(st ~= "Covered", "no Covered window state in Config")
+	end
+	-- Day 0 blocks window interaction
+	MatchStateLogic.SetPhase(m, "DayZero", Config)
+	assertEq(DoorWindowLogic.ToggleWindowOpen(m, sh, "living_room_window"), false, "windows locked out on Day 0")
+end)
+
+runTest("0.7.3.1 C6: lock lifecycle rejects early, foreign, stale-token and repeated completions; stale expiry", function()
+	local dw = DoorWindowLogic.New()
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+	local ok, _, token = DoorWindowLogic.StartInteraction(dw, "p1", "Door", "front_door", "Lock", 100, m)
+	assertEq(ok, true, "start")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Door", "front_door", 100.2, 1.2, m, token), false, "too early rejected")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p2", "Door", "front_door", 105, 1.2, m, token), false, "other player rejected")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Door", "front_door", 105, 1.2, m, (token :: number) + 99), false, "wrong token rejected")
+	assertEq(dw.Doors.front_door.LockState, "Unlocked", "nothing committed yet")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Door", "front_door", 105, 1.2, m, token), true, "valid completion")
+	assertEq(DoorWindowLogic.CompleteInteraction(dw, "p1", "Door", "front_door", 106, 1.2, m, token), false, "repeat completion rejected")
+	-- Stale interaction from a vanished client is expired and frees the target
+	DoorWindowLogic.StartInteraction(dw, "p3", "Window", "bedroom_window", "Lock", 200, m)
+	assertEq(DoorWindowLogic.ExpireStale(dw, m, 210, Config.DoorWindow.MaxInteractionAgeSeconds), 0, "not stale yet")
+	assertEq(DoorWindowLogic.ExpireStale(dw, m, 230, Config.DoorWindow.MaxInteractionAgeSeconds), 1, "stale interaction expired")
+	assertEq(m.Windows.bedroom_window.ActiveInteraction, nil, "window freed")
+	assertEq(m.Windows.bedroom_window.LockState, "Unlocked", "expired lock never commits")
+end)
+
+runTest("0.7.3.1 Barricade is construction only: unknown targets rejected, completion closes window, host removal without refund", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+	ShelterLogic.AssignHostIfNeeded(sh, { "101", "202" })
+	local human = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "wood_planks", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "n1", "nails_box", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "hm1", "hammer", 1, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
+
+	assertEq((ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "Defense", "not_a_window", "101", ItemCatalog, Config, m, "window_barricade")), false, "unknown window rejected")
+	assertEq((ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "Defense", "front_door", "101", ItemCatalog, Config, m, "window_barricade")), false, "door is not a window target")
+	local woodBefore = InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Materials
+	local ok, _, proj = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "Defense", "living_room_window", "101", ItemCatalog, Config, m, "window_barricade")
+	assertEq(ok, true, "barricade project starts")
+	assertEq(ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (proj :: any).ProjectId, { human.SurvivorId }, nil, ItemCatalog, Config, m, SurvivorRegistry, reg), true, "barricade built")
+	assertTrue(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Materials < woodBefore, "real materials were consumed")
+	assertEq(m.Windows.living_room_window.OpenState, "Closed", "completed barricade closes the window")
+	assertEq(DoorWindowLogic.EvaluateWindow(m, sh, "living_room_window").Protection, "Barricaded", "window evaluates as barricaded")
+
+	assertEq((ShelterLogic.RemoveDefense(sh, "window_barricade", "living_room_window", "202")), false, "non-host cannot remove")
+	local materialsAfterBuild = InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Materials
+	assertEq((ShelterLogic.RemoveDefense(sh, "window_barricade", "living_room_window", "101")), true, "host removes barricade")
+	assertEq(sh.Defenses["window_barricade:living_room_window"], nil, "defense gone")
+	assertEq(InventoryLogic.GetShelterOverview(inv, ItemCatalog).TotalByCategory.Materials, materialsAfterBuild, "removal refunds nothing (pending design approval)")
+	assertEq(DoorWindowLogic.EvaluateWindow(m, sh, "living_room_window").Protection, "Closed", "window back to Closed")
+end)
+
+runTest("0.7.3.1 C1/C5: property bounds cover all floors horizontally; drop needs a real floor below", function()
+	local o = Config.World.ShelterOrigin
+	assertEq(ShelterLogic.IsPositionInsideProperty({ X = o.X, Y = o.Y - 12, Z = o.Z }, Config), true, "basement is inside")
+	assertEq(ShelterLogic.IsPositionInsideProperty({ X = o.X + 10, Y = o.Y + 14, Z = o.Z - 5 }, Config), true, "upper floor is inside")
+	assertEq(ShelterLogic.IsPositionInsideProperty({ X = o.X, Y = o.Y, Z = o.Z + 78 }, Config), true, "expedition gate edge is inside")
+	assertEq(ShelterLogic.IsPositionInsideProperty({ X = o.X, Y = o.Y, Z = o.Z + 200 }, Config), false, "the city is outside")
+	assertEq(ShelterLogic.IsPositionInsideProperty({ X = o.X + 300, Y = o.Y, Z = o.Z }, Config), false, "far side is outside")
+
+	local clear = function() return true end
+	local wall = function() return false end
+	-- Upper floor at Y=14 (floor top 13.9): item lands on that floor, not the ground floor
+	local x, y, z = InventoryLogic.ComputeDropPosition({ X = 0, Y = 17, Z = 0 }, { X = 0, Z = 1 }, 3, 3, 14, clear, function(_, fromY, _, len)
+		if fromY >= 13.9 and fromY - len <= 13.9 then return 13.9 end
+		return nil
+	end)
+	assertEq(z, 3, "dropped in front of the player")
+	assertTrue(y ~= nil and math.abs((y :: number) - 14.5) < 1e-6, "dropped on the upper floor")
+	-- Basement (floor top -11.9)
+	local _, by = InventoryLogic.ComputeDropPosition({ X = 0, Y = -9, Z = 0 }, { X = 1, Z = 0 }, 3, 3, 14, clear, function() return -11.9 end)
+	assertTrue(by ~= nil and math.abs((by :: number) + 11.3) < 1e-6, "dropped on the basement floor")
+	-- Wall in front: falls back to the player's own position
+	local wx, _, wz = InventoryLogic.ComputeDropPosition({ X = 5, Y = 3, Z = 5 }, { X = 1, Z = 0 }, 3, 3, 14, wall, function() return 0.1 end)
+	assertEq(wx, 5, "blocked path falls back to feet x")
+	assertEq(wz, 5, "blocked path falls back to feet z")
+	-- No floor anywhere: nil, so the server keeps the item in the backpack
+	local nx = InventoryLogic.ComputeDropPosition({ X = 0, Y = 3, Z = 0 }, { X = 1, Z = 0 }, 3, 3, 14, clear, function() return nil end)
+	assertEq(nx, nil, "no floor => no drop")
+end)
+
+runTest("0.7.3.1 C4/C7/S4: dawn returns only overdue ids; players direct only themselves; composition counts Day-0 humans", function()
+	local reg = SurvivorRegistry.New()
+	local exp = ExpeditionLogic.New(Config, 7)
+	local h1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local h2 = SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "Guest", Config, 1)
+	local h3 = SurvivorRegistry.EnsureHumanSurvivor(reg, 303, "Late", Config, 1)
+	assertEq(SurvivorRegistry.GetHumanParticipantCount(reg), 3, "three Day-0 humans counted")
+	assertEq((ExpeditionLogic.DepartHuman(exp, reg, h2.SurvivorId, 2, Config)), true, "h2 departs day 2")
+	assertEq((ExpeditionLogic.DepartHuman(exp, reg, h3.SurvivorId, 1, Config)), true, "h3 departs day 1")
+	SurvivorRegistry.MarkHumanDisconnected(reg, 303)
+	assertEq(SurvivorRegistry.GetHumanParticipantCount(reg), 3, "a disconnected Day-0 human still counts for composition")
+	local _, returned = ExpeditionLogic.ResolveOverdueHumansAtDawn(exp, reg, 1 + (Config.Expedition.MaxDaysAwayForHuman or 1), Config)
+	assertEq(#returned, 1, "only one participant is overdue")
+	assertEq(returned[1], h3.SurvivorId, "the overdue participant is the one returned")
+	assertTrue(h2.Team ~= "Home", "on-time participant stays away")
+	assertEq(h1.Team, "Home", "home survivor untouched")
+
+	assertEq((SurvivorRegistry.CanDirectSurvivor(reg, 101, h1.SurvivorId, true)), true, "player directs own survivor")
+	assertEq((SurvivorRegistry.CanDirectSurvivor(reg, 101, h3.SurvivorId, true)), false, "host cannot direct another human")
+	assertEq((SurvivorRegistry.CanDirectSurvivor(reg, 202, h2.SurvivorId, false)), false, "away survivor gets no shelter assignment")
+	local reg2 = SurvivorRegistry.New()
+	SurvivorRegistry.EnsureHumanSurvivor(reg2, 101, "Host", Config, 1)
+	local _, comp = SurvivorRegistry.LockMatchComposition(reg2, 1, Config)
+	assertTrue(comp ~= nil, "solo companion created")
+	assertEq((SurvivorRegistry.CanDirectSurvivor(reg2, 202, (comp :: any).SurvivorId, false)), false, "non-host cannot direct NPC")
+	assertEq((SurvivorRegistry.CanDirectSurvivor(reg2, 101, (comp :: any).SurvivorId, true)), true, "host directs NPC")
+end)
+
+runTest("0.7.3.1 S2/S3: unservable ration portions are reported; barter payments are whole single-portion items", function()
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local ration = RationLogic.New()
+	local m = MatchStateLogic.New(Config, true, "ThreeDay")
+	MatchStateLogic.SetPhase(m, "DawnRation", Config)
+	ShelterLogic.AssignHostIfNeeded(sh, { "101" })
+	local h1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	SurvivorRegistry.LockMatchComposition(reg, 1, Config)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "cb1", "canned_beans", 1, ItemCatalog)
+	InventoryLogic.TransferAllBackpackToBaseWithOverflow(inv, "101", "base_storage", ItemCatalog)
+	RationLogic.BeginSession(ration, 1, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, m)
+	for _, sid in reg.SurvivorOrder do
+		RationLogic.UpdateDraft(ration, "101", sid, "Food", false, ShelterLogic, sh, reg)
+		RationLogic.UpdateDraft(ration, "101", sid, "Water", false, ShelterLogic, sh, reg)
+	end
+	RationLogic.UpdateDraft(ration, "101", h1.SurvivorId, "Food", true, ShelterLogic, sh, reg)
+	local failingInv = setmetatable({ ConsumeItemPortion = function() return false, "simulated" end }, { __index = InventoryLogic })
+	local conf: any = RationLogic.ConfirmDistribution(ration, "101", false, SurvivorRegistry, reg, failingInv, inv, ShelterLogic, sh, ItemCatalog, Config, m)
+	assertEq(conf.Success, true, "confirmation itself succeeds: " .. tostring(conf.Message))
+	assertEq(conf.FoodConsumed, 0, "nothing served")
+	assertTrue(conf.Failures ~= nil and #conf.Failures == 1, "the failed portion is reported")
+	assertEq(conf.Failures[1].SurvivorId, h1.SurvivorId, "failure names the survivor")
+	assertTrue(string.find(conf.Message or "", "Could not serve", 1, true) ~= nil, "message tells the host")
+
+	-- S3 guard: a partially consumed item can only be used as payment if payment items have >1 portion.
+	for _, offer in Config.Trading.Offers do
+		local item = ItemCatalog.Get(offer.GiveItemId)
+		assertTrue(item ~= nil, "payment item exists: " .. offer.GiveItemId)
+		assertEq((item :: any).ResourceUnits, 1, "payment item is single-portion: " .. offer.GiveItemId)
+		assertEq((item :: any).Consumption, nil, "payment item is not consumable: " .. offer.GiveItemId)
+	end
+end)
+
+runTest("0.7.3.1 M1/C8 static guards: no native prompt activation, no obsolete container ids", function()
+	local server = fs.readFile("src/server/GameManager.server.luau")
+	local client = fs.readFile("src/client/HUDController.client.luau")
+	assertEq(string.find(server, ".Triggered:Connect", 1, true), nil, "server never listens to native ProximityPrompt.Triggered")
+	assertTrue(string.find(server, "RequestWorldInteraction", 1, true) ~= nil, "server has the validated interaction remote")
+	assertEq(string.find(client, "InputHoldBegin", 1, true), nil, "client never fires native prompt input")
+	assertTrue(string.find(client, "RequestWorldInteraction", 1, true) ~= nil, "client routes E/F through the server remote")
+	assertEq(string.find(client, "MouseButton1", 1, true), nil, "HUD binds no mouse button to world interaction")
+	for _, path in { "src/shared/ExpeditionLogic.luau", "src/shared/TradeLogic.luau" } do
+		local src = fs.readFile(path)
+		for _, old in { "food_cabinet", "pantry_shelves", "water_container", "basement_water_tank", "garage_rack", "general_crate" } do
+			assertEq(string.find(src, old, 1, true), nil, path .. " has no obsolete container id " .. old)
+		end
+	end
+end)
+
+runTest("0.7.3.1 C3: suburb loot table uses only catalog items", function()
+	local LootTables = require("../src/shared/LootTables")
+	assertTrue(#LootTables.AbandonedSuburb > 0, "suburb loot table is not empty")
+	for i, entry in LootTables.AbandonedSuburb do
+		assertTrue(ItemCatalog.Get(entry.ItemId) ~= nil, "suburb loot entry " .. i .. " is a catalog item: " .. tostring(entry.ItemId))
+		assertTrue(type(entry.Offset.X) == "number" and type(entry.Offset.Y) == "number" and type(entry.Offset.Z) == "number", "entry " .. i .. " has an offset")
+	end
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

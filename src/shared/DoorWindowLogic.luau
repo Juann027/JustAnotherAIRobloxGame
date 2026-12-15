@@ -1,28 +1,37 @@
 --!strict
 --[[
 	DoorWindowLogic.luau
-	Pure Luau server-authoritative Door & Window state and locking-minigame
-	lifecycle foundation (Version 0.7.1).
+	Pure Luau server-authoritative door & window state and lock lifecycle.
 
-	Single source of truth:
-	- Window Open/Closed/Covered state stays synchronized directly with MatchStateLogic.Windows.
-	- Reinforcement / Barricade levels derive directly from ShelterLogic.Defenses.
-	- Ordinary open/close interactions are immediate; locking/unlocking supports
-	  validated Start -> Complete / Cancel lifecycle hooks for Claude/Astra's
-	  future short locking minigames, camera close-ups, and animations.
+	0.7.3.1 single source of truth:
+	- Window records live ONLY in MatchState.Windows (OpenState, LockState, Condition,
+	  ActiveInteraction). This module no longer keeps a second window table.
+	- Window protection is evaluated ONLY by WindowProtection.Evaluate (barricades come
+	  from ShelterLogic.Defenses "window_barricade:<id>").
+	- E (primary): open/close an eligible window or door. A locked or barricaded window
+	  cannot be opened. F (secondary): lock/unlock only. There is no free Cover/Uncover.
+	- Lock/unlock is a server-owned lifecycle: Start records owner, action, start time and
+	  a token; Complete requires the same owner and token and at least `minDuration`
+	  elapsed; the client's "Success" flag is never trusted. Stale interactions expire.
 ]]
+
+local WindowProtection = if script
+	then require(script.Parent:WaitForChild("WindowProtection"))
+	else require("./WindowProtection")
 
 local DoorWindowLogic = {}
 
 export type OpenState = "Open" | "Closed"
 export type LockState = "Unlocked" | "Locked"
 export type StructuralCondition = "Intact" | "Damaged" | "Broken"
-export type LockAction = "Lock" | "Unlock" | "Cover" | "Uncover"
+export type LockAction = "Lock" | "Unlock"
+export type TargetType = "Door" | "Window"
 
 export type ActiveLockInteraction = {
 	PlayerKey: string,
 	Action: LockAction,
 	StartedAt: number,
+	Token: number,
 }
 
 export type DoorState = {
@@ -36,20 +45,10 @@ export type DoorState = {
 	ActiveInteraction: ActiveLockInteraction?,
 }
 
-export type WindowExtendedState = {
-	Id: string,
-	RoomId: string,
-	DisplayName: string,
-	LockState: LockState,
-	Condition: StructuralCondition,
-	ActiveInteraction: ActiveLockInteraction?,
-}
-
 export type DoorWindowState = {
 	Doors: { [string]: DoorState },
 	DoorOrder: { string },
-	Windows: { [string]: WindowExtendedState },
-	WindowOrder: { string },
+	NextToken: number,
 }
 
 local function createDefaultDoors(): ({ [string]: DoorState }, { string })
@@ -78,62 +77,66 @@ local function createDefaultDoors(): ({ [string]: DoorState }, { string })
 	return doors, { "front_door", "back_door" }
 end
 
-local function createDefaultWindows(): ({ [string]: WindowExtendedState }, { string })
-	local wins: { [string]: WindowExtendedState } = {
-		living_room_window = {
-			Id = "living_room_window",
-			RoomId = "living_room",
-			DisplayName = "Living Room Window",
-			LockState = "Unlocked",
-			Condition = "Intact",
-			ActiveInteraction = nil,
-		},
-		bedroom_window = {
-			Id = "bedroom_window",
-			RoomId = "bedroom",
-			DisplayName = "Bedroom Window",
-			LockState = "Unlocked",
-			Condition = "Intact",
-			ActiveInteraction = nil,
-		},
-	}
-	return wins, { "living_room_window", "bedroom_window" }
-end
-
 function DoorWindowLogic.New(): DoorWindowState
 	local doors, doorOrder = createDefaultDoors()
-	local wins, winOrder = createDefaultWindows()
 	return {
 		Doors = doors,
 		DoorOrder = doorOrder,
-		Windows = wins,
-		WindowOrder = winOrder,
+		NextToken = 1,
 	}
 end
 
 function DoorWindowLogic.Reset(state: DoorWindowState)
 	local doors, doorOrder = createDefaultDoors()
-	local wins, winOrder = createDefaultWindows()
 	state.Doors = doors
 	state.DoorOrder = doorOrder
-	state.Windows = wins
-	state.WindowOrder = winOrder
 end
 
-function DoorWindowLogic.GetReinforcementLevel(shelterState: any?, targetType: "Door" | "Window", targetId: string): number
-	if not shelterState or not shelterState.Defenses then
+local function getTarget(state: DoorWindowState, matchState: any?, targetType: TargetType, targetId: string): any?
+	if targetType == "Door" then
+		return state.Doors[targetId]
+	end
+	return matchState and matchState.Windows and matchState.Windows[targetId] or nil
+end
+
+local function phaseBlocks(matchState: any?, targetType: TargetType): boolean
+	local phase = matchState and matchState.Phase
+	if phase == "MatchEnd" then
+		return true
+	end
+	-- Windows are part of the shelter routine; Day 0 is spent scavenging elsewhere.
+	return targetType == "Window" and phase == "DayZero"
+end
+
+function DoorWindowLogic.GetReinforcementLevel(shelterState: any?, targetType: TargetType, targetId: string): number
+	local defenses = shelterState and shelterState.Defenses
+	if targetType == "Window" then
+		local level = WindowProtection.GetBarricade(defenses, targetId)
+		return level
+	end
+	if not defenses then
 		return 0
 	end
-	local prefix = if targetType == "Door" then "door_reinforcement:" else "window_barricade:"
-	local def = shelterState.Defenses[prefix .. targetId]
+	local def = defenses["door_reinforcement:" .. targetId]
 	return if def and def.Condition ~= "Unusable" then (def.Level or 0) else 0
 end
 
--- Ordinary immediate door open/close (blocked if Locked)
-function DoorWindowLogic.ToggleDoorOpen(state: DoorWindowState, doorId: string): (boolean, string, OpenState?)
+function DoorWindowLogic.EvaluateWindow(matchState: any, shelterState: any?, windowId: string): WindowProtection.Evaluation?
+	local win = matchState and matchState.Windows and matchState.Windows[windowId]
+	if not win then
+		return nil
+	end
+	return WindowProtection.Evaluate(win, shelterState and shelterState.Defenses)
+end
+
+-- E on a door: immediate open/close (blocked if locked or mid-lock)
+function DoorWindowLogic.ToggleDoorOpen(state: DoorWindowState, doorId: string, matchState: any?): (boolean, string, OpenState?)
 	local door = state.Doors[doorId]
 	if not door then
 		return false, "Unknown door", nil
+	end
+	if phaseBlocks(matchState, "Door") then
+		return false, "Doors cannot be used right now", door.OpenState
 	end
 	if door.ActiveInteraction then
 		return false, door.DisplayName .. " is currently being locked/unlocked", door.OpenState
@@ -150,201 +153,170 @@ function DoorWindowLogic.ToggleDoorOpen(state: DoorWindowState, doorId: string):
 	end
 end
 
--- Validated interaction start (hook for future short locking/unlocking minigames & camera close-ups)
+-- E on a window: open/close only. Never covers, never uncovers.
+function DoorWindowLogic.ToggleWindowOpen(matchState: any, shelterState: any?, windowId: string): (boolean, string, OpenState?)
+	local win = matchState and matchState.Windows and matchState.Windows[windowId]
+	if not win then
+		return false, "Unknown window", nil
+	end
+	if phaseBlocks(matchState, "Window") then
+		return false, "Cannot interact with windows right now", win.OpenState
+	end
+	if win.ActiveInteraction then
+		return false, win.DisplayName .. " is currently being locked/unlocked", win.OpenState
+	end
+	if win.OpenState == "Open" then
+		win.OpenState = "Closed"
+		return true, win.DisplayName .. " closed", win.OpenState
+	end
+	if win.Condition == "Broken" then
+		return false, win.DisplayName .. " is broken", win.OpenState
+	end
+	if win.LockState == "Locked" then
+		return false, win.DisplayName .. " is locked — unlock it first", win.OpenState
+	end
+	if WindowProtection.Evaluate(win, shelterState and shelterState.Defenses).IsBarricaded then
+		return false, win.DisplayName .. " is barricaded — remove the barricade first", win.OpenState
+	end
+	win.OpenState = "Open"
+	return true, win.DisplayName .. " opened", win.OpenState
+end
+
+-- Validated lock/unlock start. Returns the token the server must present to complete.
 function DoorWindowLogic.StartInteraction(
 	state: DoorWindowState,
 	playerKey: string,
-	targetType: "Door" | "Window",
+	targetType: TargetType,
 	targetId: string,
 	action: LockAction,
-	nowTime: number?,
+	nowTime: number,
 	matchState: any?
-): (boolean, string)
-	if targetType == "Door" then
-		local door = state.Doors[targetId]
-		if not door then
-			return false, "Unknown door"
-		end
-		if door.Condition == "Broken" then
-			return false, door.DisplayName .. " is broken and cannot be locked"
-		end
-		if door.ActiveInteraction and door.ActiveInteraction.PlayerKey ~= playerKey then
-			return false, door.DisplayName .. " is already being used by another survivor"
-		end
-		if action == "Lock" then
-			if door.LockState == "Locked" then
-				return false, door.DisplayName .. " is already locked"
-			end
-			-- Auto-close door if open when starting lock interaction
-			door.OpenState = "Closed"
-		elseif action == "Unlock" then
-			if door.LockState == "Unlocked" then
-				return false, door.DisplayName .. " is already unlocked"
-			end
-		else
-			return false, "Unsupported door lock action"
-		end
-		door.ActiveInteraction = {
-			PlayerKey = playerKey,
-			Action = action,
-			StartedAt = nowTime or 0,
-		}
-		return true, string.format("Started %s on %s", action, door.DisplayName)
-	else
-		local win = state.Windows[targetId]
-		local matchWin = matchState and matchState.Windows and matchState.Windows[targetId]
-		if not win or not matchWin then
-			return false, "Unknown window"
-		end
-		if win.Condition == "Broken" then
-			return false, win.DisplayName .. " is broken"
-		end
-		if win.ActiveInteraction and win.ActiveInteraction.PlayerKey ~= playerKey then
-			return false, win.DisplayName .. " is already being used by another survivor"
-		end
-		if action == "Lock" then
-			if win.LockState == "Locked" then
-				return false, win.DisplayName .. " is already locked"
-			end
-			if matchWin.State == "Open" then
-				matchWin.State = "Closed"
-			end
-		elseif action == "Unlock" then
-			if win.LockState == "Unlocked" then
-				return false, win.DisplayName .. " is already unlocked"
-			end
-		elseif action == "Cover" then
-			if matchWin.State == "Covered" then
-				return false, win.DisplayName .. " is already covered"
-			end
-		elseif action == "Uncover" then
-			if matchWin.State ~= "Covered" then
-				return false, win.DisplayName .. " is not covered"
-			end
-		else
-			return false, "Unsupported window action"
-		end
-		win.ActiveInteraction = {
-			PlayerKey = playerKey,
-			Action = action,
-			StartedAt = nowTime or 0,
-		}
-		return true, string.format("Started %s on %s", action, win.DisplayName)
+): (boolean, string, number?)
+	if action ~= "Lock" and action ~= "Unlock" then
+		return false, "Unsupported lock action", nil
 	end
+	local target = getTarget(state, matchState, targetType, targetId)
+	if not target then
+		return false, "Unknown " .. string.lower(targetType), nil
+	end
+	if phaseBlocks(matchState, targetType) then
+		return false, "Cannot do that right now", nil
+	end
+	if target.Condition == "Broken" then
+		return false, target.DisplayName .. " is broken and cannot be locked", nil
+	end
+	if target.ActiveInteraction then
+		if target.ActiveInteraction.PlayerKey ~= playerKey then
+			return false, target.DisplayName .. " is already being used by another survivor", nil
+		end
+		return false, "You are already working on " .. target.DisplayName, nil
+	end
+	if action == "Lock" and target.LockState == "Locked" then
+		return false, target.DisplayName .. " is already locked", nil
+	elseif action == "Unlock" and target.LockState == "Unlocked" then
+		return false, target.DisplayName .. " is already unlocked", nil
+	end
+	local token = state.NextToken
+	state.NextToken += 1
+	target.ActiveInteraction = {
+		PlayerKey = playerKey,
+		Action = action,
+		StartedAt = nowTime,
+		Token = token,
+	}
+	return true, string.format("%s %s...", if action == "Lock" then "Locking" else "Unlocking", target.DisplayName), token
 end
 
--- Validated interaction completion (commits Lock/Unlock/Cover/Uncover on minigame success)
+-- Commit a lock/unlock. Requires owner, matching token (when given) and minDuration elapsed.
+-- A completed or cancelled interaction cannot be completed again (token is consumed).
 function DoorWindowLogic.CompleteInteraction(
 	state: DoorWindowState,
 	playerKey: string,
-	targetType: "Door" | "Window",
+	targetType: TargetType,
 	targetId: string,
-	success: boolean,
-	matchState: any?
+	nowTime: number,
+	minDuration: number,
+	matchState: any?,
+	token: number?
 ): (boolean, string)
-	if targetType == "Door" then
-		local door = state.Doors[targetId]
-		if not door or not door.ActiveInteraction then
-			return false, "No active door interaction"
-		end
-		if door.ActiveInteraction.PlayerKey ~= playerKey then
-			return false, "Another survivor owns this interaction"
-		end
-		local action = door.ActiveInteraction.Action
-		door.ActiveInteraction = nil
-		if not success then
-			return false, string.format("%s failed on %s", action, door.DisplayName)
-		end
-		if action == "Lock" then
-			door.OpenState = "Closed"
-			door.LockState = "Locked"
-			return true, door.DisplayName .. " locked"
-		elseif action == "Unlock" then
-			door.LockState = "Unlocked"
-			return true, door.DisplayName .. " unlocked"
-		end
-		return false, "Invalid door action"
+	local target = getTarget(state, matchState, targetType, targetId)
+	if not target or not target.ActiveInteraction then
+		return false, "No active interaction"
+	end
+	local active = target.ActiveInteraction
+	if active.PlayerKey ~= playerKey then
+		return false, "Another survivor owns this interaction"
+	end
+	if token ~= nil and active.Token ~= token then
+		return false, "Interaction expired"
+	end
+	if nowTime - active.StartedAt < minDuration then
+		return false, "Interaction not finished yet"
+	end
+	target.ActiveInteraction = nil
+	if phaseBlocks(matchState, targetType) or target.Condition == "Broken" then
+		return false, "Cannot do that right now"
+	end
+	if active.Action == "Lock" then
+		target.OpenState = "Closed" -- locking always closes the sash/door
+		target.LockState = "Locked"
+		return true, target.DisplayName .. " locked"
 	else
-		local win = state.Windows[targetId]
-		local matchWin = matchState and matchState.Windows and matchState.Windows[targetId]
-		if not win or not matchWin or not win.ActiveInteraction then
-			return false, "No active window interaction"
-		end
-		if win.ActiveInteraction.PlayerKey ~= playerKey then
-			return false, "Another survivor owns this interaction"
-		end
-		local action = win.ActiveInteraction.Action
-		win.ActiveInteraction = nil
-		if not success then
-			return false, string.format("%s failed on %s", action, win.DisplayName)
-		end
-		if action == "Lock" then
-			if matchWin.State == "Open" then
-				matchWin.State = "Closed"
-			end
-			win.LockState = "Locked"
-			return true, win.DisplayName .. " locked"
-		elseif action == "Unlock" then
-			win.LockState = "Unlocked"
-			return true, win.DisplayName .. " unlocked"
-		elseif action == "Cover" then
-			matchWin.State = "Covered"
-			if matchState.Threat and matchState.Threat.Status == "Warning" and matchState.Threat.TargetWindowId == targetId then
-				matchState.Threat.Status = "Repelled"
-				matchState.Threat.TimeRemaining = 0
-			end
-			return true, win.DisplayName .. " covered"
-		elseif action == "Uncover" then
-			matchWin.State = "Closed"
-			return true, win.DisplayName .. " uncovered"
-		end
-		return false, "Invalid window action"
+		target.LockState = "Unlocked"
+		return true, target.DisplayName .. " unlocked"
 	end
 end
 
 function DoorWindowLogic.CancelInteraction(
 	state: DoorWindowState,
 	playerKey: string,
-	targetType: "Door" | "Window",
-	targetId: string
+	targetType: TargetType,
+	targetId: string,
+	matchState: any?
 ): (boolean, string)
-	if targetType == "Door" then
-		local door = state.Doors[targetId]
-		if not door or not door.ActiveInteraction then
-			return false, "No active interaction to cancel"
-		end
-		if door.ActiveInteraction.PlayerKey ~= playerKey then
-			return false, "Cannot cancel another survivor's interaction"
-		end
-		door.ActiveInteraction = nil
-		return true, "Cancelled interaction on " .. door.DisplayName
-	else
-		local win = state.Windows[targetId]
-		if not win or not win.ActiveInteraction then
-			return false, "No active interaction to cancel"
-		end
-		if win.ActiveInteraction.PlayerKey ~= playerKey then
-			return false, "Cannot cancel another survivor's interaction"
-		end
-		win.ActiveInteraction = nil
-		return true, "Cancelled interaction on " .. win.DisplayName
+	local target = getTarget(state, matchState, targetType, targetId)
+	if not target or not target.ActiveInteraction then
+		return false, "No active interaction to cancel"
 	end
+	if target.ActiveInteraction.PlayerKey ~= playerKey then
+		return false, "Cannot cancel another survivor's interaction"
+	end
+	target.ActiveInteraction = nil
+	return true, "Cancelled interaction on " .. target.DisplayName
 end
 
-function DoorWindowLogic.CancelAllForPlayer(state: DoorWindowState, playerKey: string)
+local function forEachTarget(state: DoorWindowState, matchState: any?, fn: (any) -> ())
 	for _, d in pairs(state.Doors) do
-		if d.ActiveInteraction and d.ActiveInteraction.PlayerKey == playerKey then
-			d.ActiveInteraction = nil
-		end
+		fn(d)
 	end
-	for _, w in pairs(state.Windows) do
-		if w.ActiveInteraction and w.ActiveInteraction.PlayerKey == playerKey then
-			w.ActiveInteraction = nil
+	if matchState and matchState.Windows then
+		for _, w in pairs(matchState.Windows) do
+			fn(w)
 		end
 	end
 end
 
-function DoorWindowLogic.BuildPayload(state: DoorWindowState, matchState: any?, shelterState: any?)
+function DoorWindowLogic.CancelAllForPlayer(state: DoorWindowState, playerKey: string, matchState: any?)
+	forEachTarget(state, matchState, function(t)
+		if t.ActiveInteraction and t.ActiveInteraction.PlayerKey == playerKey then
+			t.ActiveInteraction = nil
+		end
+	end)
+end
+
+-- Clears interactions older than maxAge (owner left, crashed client, lost completion).
+function DoorWindowLogic.ExpireStale(state: DoorWindowState, matchState: any?, nowTime: number, maxAge: number): number
+	local expired = 0
+	forEachTarget(state, matchState, function(t)
+		if t.ActiveInteraction and nowTime - t.ActiveInteraction.StartedAt > maxAge then
+			t.ActiveInteraction = nil
+			expired += 1
+		end
+	end)
+	return expired
+end
+
+function DoorWindowLogic.BuildPayload(state: DoorWindowState, matchState: any?, shelterState: any?, windowOrder: { string }?)
 	local doors = {}
 	for _, id in ipairs(state.DoorOrder) do
 		local d = state.Doors[id]
@@ -364,24 +336,34 @@ function DoorWindowLogic.BuildPayload(state: DoorWindowState, matchState: any?, 
 	end
 
 	local windows = {}
-	for _, id in ipairs(state.WindowOrder) do
-		local w = state.Windows[id]
-		local mw = matchState and matchState.Windows and matchState.Windows[id]
-		if w and mw then
-			local openState = if mw.State == "Open" then "Open" else "Closed"
-			local coverState = if mw.State == "Covered" then "Covered" else "Uncovered"
-			table.insert(windows, {
-				Id = w.Id,
-				RoomId = w.RoomId,
-				DisplayName = w.DisplayName,
-				LegacyState = mw.State,
-				OpenState = openState,
-				LockState = w.LockState,
-				CoverState = coverState,
-				Condition = w.Condition,
-				BarricadeLevel = DoorWindowLogic.GetReinforcementLevel(shelterState, "Window", w.Id),
-				IsBusy = w.ActiveInteraction ~= nil,
-			})
+	local defenses = shelterState and shelterState.Defenses
+	if matchState and matchState.Windows then
+		local order = windowOrder
+		if not order then
+			local ids = {}
+			for id in pairs(matchState.Windows) do
+				table.insert(ids, id)
+			end
+			table.sort(ids)
+			order = ids
+		end
+		for _, id in ipairs(order :: { string }) do
+			local w = matchState.Windows[id]
+			if w then
+				local eval = WindowProtection.Evaluate(w, defenses)
+				table.insert(windows, {
+					Id = w.Id,
+					RoomId = w.RoomId,
+					DisplayName = w.DisplayName,
+					OpenState = eval.OpenState,
+					LockState = eval.LockState,
+					Condition = eval.Condition,
+					BarricadeLevel = eval.BarricadeLevel,
+					Protection = eval.Protection,
+					IsSafeAtNight = eval.IsSafeAtNight,
+					IsBusy = w.ActiveInteraction ~= nil,
+				})
+			end
 		end
 	end
 

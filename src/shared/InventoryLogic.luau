@@ -444,6 +444,34 @@ function InventoryLogic.TryPickupWorldItem(
 	return true, string.format("Collected %s x%d", def.DisplayName, quantity)
 end
 
+-- C5 (0.7.3.1): where a dropped item lands. Pure (no Roblox types): the server supplies
+--   isPathClear(fromX,fromY,fromZ,toX,toY,toZ) -> boolean  (no wall between player and spot)
+--   castDown(x, fromY, length) -> floorY?                    (first walkable surface below)
+-- Candidates go from the full forward offset back to the player's own feet, so drops work on
+-- the basement, ground and upper floors and at the expedition site. Returns nil when no floor
+-- is found: the caller must then refuse the drop WITHOUT removing the item (conservation).
+function InventoryLogic.ComputeDropPosition(
+	root: { X: number, Y: number, Z: number },
+	look: { X: number, Z: number },
+	maxOffset: number,
+	searchUp: number,
+	searchDown: number,
+	isPathClear: (number, number, number, number, number, number) -> boolean,
+	castDown: (number, number, number, number) -> number?
+): (number?, number?, number?)
+	for _, fraction in ipairs({ 1, 0.5, 0 }) do
+		local x = root.X + look.X * maxOffset * fraction
+		local z = root.Z + look.Z * maxOffset * fraction
+		if fraction == 0 or isPathClear(root.X, root.Y, root.Z, x, root.Y, z) then
+			local floorY = castDown(x, root.Y + searchUp, z, searchUp + searchDown)
+			if floorY then
+				return x, floorY + 0.6, z
+			end
+		end
+	end
+	return nil, nil, nil
+end
+
 -- 2. Player Backpack -> Dropped World Item
 function InventoryLogic.DropFromBackpack(
 	state: InventoryState,

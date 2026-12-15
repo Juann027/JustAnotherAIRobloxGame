@@ -225,7 +225,7 @@ function ExpeditionLogic.ResolveOverdueHumansAtDawn(
 	regState: any,
 	newDayNumber: number,
 	config: any
-): { string }
+): ({ string }, { string })
 	local warnings: { string } = {}
 	local maxDays = (config.Expedition and config.Expedition.MaxDaysAwayForHuman) or 1
 	local toReturn: { string } = {}
@@ -235,6 +235,7 @@ function ExpeditionLogic.ResolveOverdueHumansAtDawn(
 			table.insert(toReturn, sid)
 		end
 	end
+	table.sort(toReturn)
 
 	for _, sid in ipairs(toReturn) do
 		local rec = regState.Survivors[sid]
@@ -249,7 +250,9 @@ function ExpeditionLogic.ResolveOverdueHumansAtDawn(
 			)
 		end
 	end
-	return warnings
+	-- C4 (0.7.3.1): the second value lists exactly who was returned, so the server moves,
+	-- heals/penalizes and unloads ONLY overdue participants, never everyone at home.
+	return warnings, toReturn
 end
 
 -- Remove any active NPC expedition if that NPC died mid-run
@@ -320,6 +323,24 @@ function ExpeditionLogic.StartNpcExpedition(
 end
 
 -- Choose best accessible container for a scavenged item
+-- C8 (0.7.3.1): destinations are the shelter containers that actually exist in the inventory
+-- (today only the centralized base_storage); obsolete per-room container names were removed.
+local function shelterContainerCandidates(invState: any): { string }
+	local ids: { string } = {}
+	for cid in pairs(invState.Containers) do
+		table.insert(ids, cid)
+	end
+	table.sort(ids, function(a, b)
+		if a == "base_storage" then
+			return b ~= "base_storage"
+		elseif b == "base_storage" then
+			return false
+		end
+		return a < b
+	end)
+	return ids
+end
+
 local function storeScavengedItem(
 	invLogic: any,
 	invState: any,
@@ -331,16 +352,7 @@ local function storeScavengedItem(
 	if not def then
 		return false
 	end
-	local preferred: { string }
-	if def.Category == "Food" then
-		preferred = { "base_storage", "food_cabinet", "pantry_shelves", "refrigerator", "general_crate" }
-	elseif def.Category == "Water" then
-		preferred = { "base_storage", "water_container", "basement_water_tank", "refrigerator", "general_crate" }
-	elseif def.Category == "Tools" or def.Category == "Materials" then
-		preferred = { "base_storage", "tool_storage", "garage_rack", "basement_materials_rack", "general_crate" }
-	else
-		preferred = { "base_storage", "general_crate" }
-	end
+	local preferred = shelterContainerCandidates(invState)
 	for _, cid in ipairs(preferred) do
 		if invState.Containers[cid] and accessFilter(cid) then
 			local ok = invLogic.AddItemToContainer(invState, cid, itemId, 1, catalog)

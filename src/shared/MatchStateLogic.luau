@@ -5,12 +5,31 @@
 	and victory/defeat match outcome logic for Version 0.1.0.
 ]]
 
+local WindowProtection = if script
+	then require(script.Parent:WaitForChild("WindowProtection"))
+	else require("./WindowProtection")
+
 local MatchStateLogic = {}
 
+export type ActiveLockInteraction = {
+	PlayerKey: string,
+	Action: "Lock" | "Unlock",
+	StartedAt: number,
+	Token: number,
+}
+
+-- 0.7.3.1: the single authoritative window record (see WindowProtection.luau).
+-- Open/Closed, Locked/Unlocked and structural Condition live here; barricades live
+-- only in ShelterLogic.Defenses. There is no "Covered" state any more.
 export type WindowInfo = {
 	Id: string,
+	RoomId: string,
 	RoomName: string,
-	State: "Open" | "Closed" | "Covered",
+	DisplayName: string,
+	OpenState: "Open" | "Closed",
+	LockState: "Unlocked" | "Locked",
+	Condition: "Intact" | "Damaged" | "Broken",
+	ActiveInteraction: ActiveLockInteraction?,
 }
 
 export type ThreatState = {
@@ -39,17 +58,29 @@ export type MatchState = {
 	MatchId: number,
 }
 
+MatchStateLogic.WindowOrder = { "living_room_window", "bedroom_window" }
+
 local function createInitialWindows(): { [string]: WindowInfo }
 	return {
 		living_room_window = {
 			Id = "living_room_window",
+			RoomId = "living_room",
 			RoomName = "Living Room",
-			State = "Open", -- Starts exposed so player immediately sees an unsafe window
+			DisplayName = "Living Room Window",
+			OpenState = "Open", -- Starts open so players immediately see an unprotected window
+			LockState = "Unlocked",
+			Condition = "Intact",
+			ActiveInteraction = nil,
 		},
 		bedroom_window = {
 			Id = "bedroom_window",
+			RoomId = "bedroom",
 			RoomName = "Bedroom",
-			State = "Closed", -- Starts closed but uncovered (still unsafe at night until covered)
+			DisplayName = "Bedroom Window",
+			OpenState = "Closed",
+			LockState = "Unlocked",
+			Condition = "Intact",
+			ActiveInteraction = nil,
 		},
 	}
 end
@@ -131,77 +162,40 @@ function MatchStateLogic.Reset(state: MatchState, config: any)
 	state.MatchId += 1
 end
 
-function MatchStateLogic.IsWindowSafeAtNight(windowInfo: WindowInfo): boolean
-	return windowInfo.State == "Covered"
+-- `defenses` is ShelterLogic state.Defenses (barricades). Protection is evaluated only
+-- by WindowProtection so threats, room exposure and the HUD always agree.
+function MatchStateLogic.IsWindowSafeAtNight(windowInfo: WindowInfo, defenses: any?): boolean
+	return WindowProtection.IsSafeAtNight(windowInfo, defenses)
 end
 
-function MatchStateLogic.GetMostExposedWindow(state: MatchState): WindowInfo?
-	-- Prioritize Open windows over Closed (uncovered) windows
+function MatchStateLogic.GetMostExposedWindow(state: MatchState, defenses: any?): WindowInfo?
+	-- Prioritize open, unprotected windows over closed, unprotected windows
 	local closedCandidate: WindowInfo? = nil
-	local sortedIds = {}
-	for id in pairs(state.Windows) do
-		table.insert(sortedIds, id)
-	end
-	table.sort(sortedIds)
-
-	for _, id in ipairs(sortedIds) do
+	for _, id in ipairs(MatchStateLogic.WindowOrder) do
 		local win = state.Windows[id]
-		if win.State == "Open" then
-			return win
-		elseif win.State == "Closed" and not closedCandidate then
-			closedCandidate = win
+		if win then
+			local eval = WindowProtection.Evaluate(win, defenses)
+			if not eval.IsSafeAtNight then
+				if eval.OpenState == "Open" then
+					return win
+				elseif not closedCandidate then
+					closedCandidate = win
+				end
+			end
 		end
 	end
 	return closedCandidate
 end
 
-function MatchStateLogic.GetExposedRooms(state: MatchState): { string }
+function MatchStateLogic.GetExposedRooms(state: MatchState, defenses: any?): { string }
 	local exposed = {}
-	local sortedIds = {}
-	for id in pairs(state.Windows) do
-		table.insert(sortedIds, id)
-	end
-	table.sort(sortedIds)
-
-	for _, id in ipairs(sortedIds) do
+	for _, id in ipairs(MatchStateLogic.WindowOrder) do
 		local win = state.Windows[id]
-		if not MatchStateLogic.IsWindowSafeAtNight(win) then
+		if win and not WindowProtection.IsSafeAtNight(win, defenses) then
 			table.insert(exposed, win.RoomName)
 		end
 	end
 	return exposed
-end
-
-function MatchStateLogic.InteractWindow(state: MatchState, windowId: string): (boolean, string, string?)
-	local win = state.Windows[windowId]
-	if not win then
-		return false, "Unknown window", nil
-	end
-	if state.Phase == "DayZero" or state.Phase == "MatchEnd" then
-		return false, "Cannot interact with windows right now", nil
-	end
-
-	if win.State == "Open" then
-		win.State = "Closed"
-		return true, win.RoomName .. " window closed (still needs covering!)", win.State
-	elseif win.State == "Closed" then
-		win.State = "Covered"
-		-- Check if this repels an active nighttime threat targeting this window
-		if state.Threat.Status == "Warning" and state.Threat.TargetWindowId == windowId then
-			state.Threat.Status = "Repelled"
-			state.Threat.TimeRemaining = 0
-			return true, win.RoomName .. " window covered! The knocking stops...", win.State
-		end
-		return true, win.RoomName .. " window covered and protected", win.State
-	else
-		-- Allow uncovering during Day/Sunset so players can inspect or test exposure,
-		-- but prevent accidental uncovering during Night while safe
-		if state.Phase == "Day" or state.Phase == "Sunset" then
-			win.State = "Open"
-			return true, win.RoomName .. " window opened (room is now exposed)", win.State
-		end
-		return false, win.RoomName .. " window is already covered and safe", win.State
-	end
 end
 
 function MatchStateLogic.SetPhase(state: MatchState, nextPhase: string, config: any)
@@ -253,7 +247,7 @@ export type StepEvents = {
 	MatchEnded: ("Victory" | "Defeat")?,
 }
 
-function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepEvents
+function MatchStateLogic.Step(state: MatchState, dt: number, config: any, defenses: any?): StepEvents
 	local events: StepEvents = {
 		PhaseChangedTo = nil,
 		ResolveDailyBoundary = false,
@@ -280,7 +274,7 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 
 		if not state.Threat.HasTriggeredTonight and elapsedNight >= triggerDelay then
 			state.Threat.HasTriggeredTonight = true
-			local exposedWin = MatchStateLogic.GetMostExposedWindow(state)
+			local exposedWin = MatchStateLogic.GetMostExposedWindow(state, defenses)
 			if exposedWin then
 				state.Threat.Status = "Warning"
 				state.Threat.TargetWindowId = exposedWin.Id
@@ -288,7 +282,7 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 				state.Threat.TimeRemaining = config.NightThreat.GraceDuration
 				events.ThreatEvent = "WarningStarted"
 			else
-				-- All windows covered: play tense blocked knocking on living room window
+				-- All windows barricaded: play tense blocked knocking on living room window
 				local win = state.Windows.living_room_window
 				state.Threat.Status = "KnockingBlocked"
 				state.Threat.TargetWindowId = win.Id
@@ -302,7 +296,7 @@ function MatchStateLogic.Step(state: MatchState, dt: number, config: any): StepE
 				-- Check once more if target window is still unsafe
 				local targetId = state.Threat.TargetWindowId
 				local targetWin = if targetId then state.Windows[targetId] else nil
-				if targetWin and not MatchStateLogic.IsWindowSafeAtNight(targetWin) then
+				if targetWin and not MatchStateLogic.IsWindowSafeAtNight(targetWin, defenses) then
 					state.Threat.Status = "Breached"
 					events.ThreatEvent = "Breached"
 					MatchStateLogic.EndMatch(

@@ -21,6 +21,7 @@ local TweenService = game:GetService("TweenService")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local ItemCatalog = require(Shared:WaitForChild("ItemCatalog"))
+local LootTables = require(Shared:WaitForChild("LootTables"))
 
 local WorldBuilder = {}
 
@@ -382,36 +383,41 @@ local function moveTo(part: BasePart, target: CFrame)
 	TweenService:Create(part, MOVE_TWEEN, { CFrame = target }):Play()
 end
 
-function WorldBuilder.ApplyWindowVisual(rig: WindowRig, windowState: string, lockState: string?)
+-- 0.7.3.1: geometry follows the single window record + WindowProtection evaluation.
+-- Glass follows OpenState; cover boards appear ONLY when a window_barricade defense is built.
+function WorldBuilder.ApplyWindowVisual(rig: WindowRig, openState: string, lockState: string?, barricadeLevel: number?)
 	local isLocked = lockState == "Locked"
+	local barricaded = (barricadeLevel or 0) >= 1
 	local closedCF = rig.GlassPart:GetAttribute("ClosedCFrame") :: CFrame?
 	local openCF = rig.GlassPart:GetAttribute("OpenCFrame") :: CFrame?
-	if windowState == "Open" then
+	local isOpen = openState == "Open" and not barricaded
+	if isOpen then
 		if openCF then
 			moveTo(rig.GlassPart, openCF)
 		end
-		rig.Prompt.ActionText = "Close Window"
-	else
-		if closedCF then
-			moveTo(rig.GlassPart, closedCF)
-		end
-		rig.Prompt.ActionText = if windowState == "Closed" then "Cover Window" else "Uncover (Day Only)"
+	elseif closedCF then
+		moveTo(rig.GlassPart, closedCF)
 	end
+	rig.Prompt.ActionText = if isOpen
+		then "Close Window"
+		elseif barricaded then "Barricaded"
+		elseif isLocked then "Locked"
+		else "Open Window"
 	rig.GlassPart.CanCollide = true
-	local covered = windowState ~= "Open" and windowState ~= "Closed"
 	for _, p in ipairs(rig.CoverModel:GetChildren()) do
 		if p:IsA("BasePart") then
-			p.Transparency = if covered then 0 else 1
-			p.CanCollide = covered
-			p.CanQuery = covered
+			p.Transparency = if barricaded then 0 else 1
+			p.CanCollide = barricaded
+			p.CanQuery = barricaded
 		end
 	end
 	rig.Prompt:SetAttribute("ActionLabel", rig.Prompt.ActionText)
 	local lockLabel = if isLocked then "Unlock Window" else "Lock Window"
 	rig.LockPrompt.ActionText = lockLabel
 	rig.LockPrompt:SetAttribute("ActionLabel", lockLabel)
-	rig.GlassPart:SetAttribute("WindowState", windowState)
+	rig.GlassPart:SetAttribute("WindowState", if isOpen then "Open" else "Closed")
 	rig.GlassPart:SetAttribute("LockState", lockState or "Unlocked")
+	rig.GlassPart:SetAttribute("BarricadeLevel", barricadeLevel or 0)
 end
 
 function WorldBuilder.ApplyDoorVisual(rig: DoorRig, openState: string, lockState: string)
@@ -803,37 +809,8 @@ local function wireShelter(map: Model, shFolder: Folder)
 end
 
 -- Version 0.6.0: Minimal Graybox Physical Expedition Site (Abandoned Suburban Property)
-local EXPEDITION_LOOT_PLAN = {
-	-- Inside abandoned house (Food, Water, Luxury)
-	{ ItemId = "canned_beans", Offset = Vector3.new(-10, 2.2, -6) },
-	{ ItemId = "canned_beans", Offset = Vector3.new(-8, 2.2, -6) },
-	{ ItemId = "canned_soup", Offset = Vector3.new(-10, 2.2, -2) },
-	{ ItemId = "canned_soup", Offset = Vector3.new(-8, 2.2, -2) },
-	{ ItemId = "emergency_ration", Offset = Vector3.new(-6, 2.2, -6) },
-	{ ItemId = "emergency_ration", Offset = Vector3.new(-4, 2.2, -6) },
-	{ ItemId = "water_bottle", Offset = Vector3.new(-12, 2.2, 4) },
-	{ ItemId = "water_bottle", Offset = Vector3.new(-10, 2.2, 4) },
-	{ ItemId = "water_bottle", Offset = Vector3.new(-8, 2.2, 4) },
-	{ ItemId = "water_bottle", Offset = Vector3.new(-6, 2.2, 4) },
-	{ ItemId = "water_gallon", Offset = Vector3.new(-12, 2.2, 8) },
-	{ ItemId = "water_gallon", Offset = Vector3.new(-10, 2.2, 8) },
-	{ ItemId = "chocolate_bar", Offset = Vector3.new(-4, 2.2, 8) },
-	{ ItemId = "coffee_tin", Offset = Vector3.new(-2, 2.2, 8) },
-	-- Detached garage & yard (Materials, Seeds, Tool)
-	{ ItemId = "wood_planks", Offset = Vector3.new(12, 2.2, -8) },
-	{ ItemId = "wood_planks", Offset = Vector3.new(15, 2.2, -8) },
-	{ ItemId = "wood_planks", Offset = Vector3.new(12, 2.2, -4) },
-	{ ItemId = "wood_planks", Offset = Vector3.new(15, 2.2, -4) },
-	{ ItemId = "metal_scrap", Offset = Vector3.new(12, 2.2, 2) },
-	{ ItemId = "metal_scrap", Offset = Vector3.new(15, 2.2, 2) },
-	{ ItemId = "metal_scrap", Offset = Vector3.new(18, 2.2, 2) },
-	{ ItemId = "nails_box", Offset = Vector3.new(12, 2.2, 6) },
-	{ ItemId = "nails_box", Offset = Vector3.new(15, 2.2, 6) },
-	{ ItemId = "toolbox", Offset = Vector3.new(18, 2.2, 6) },
-	{ ItemId = "seed_packet", Offset = Vector3.new(0, 2.2, -16) },
-	{ ItemId = "seed_packet", Offset = Vector3.new(3, 2.2, -16) },
-	{ ItemId = "seed_packet", Offset = Vector3.new(6, 2.2, -16) },
-}
+-- 0.7.3.1: the loot list lives in Shared/LootTables so the economy simulator reads the same data.
+local EXPEDITION_LOOT_PLAN = LootTables.AbandonedSuburb
 
 local function buildExpeditionSuburb(root: Folder, origin: Vector3): (Folder, { CFrame }, ProximityPrompt)
 	local expFolder = Instance.new("Folder")
@@ -921,6 +898,9 @@ local function buildExpeditionSuburb(root: Folder, origin: Vector3): (Folder, { 
 
 	for idx, entry in ipairs(EXPEDITION_LOOT_PLAN) do
 		local def = ItemCatalog.Get(entry.ItemId)
+		if not def then
+			warn("[WorldBuilder] Unknown suburb loot item: " .. tostring(entry.ItemId))
+		end
 		if def then
 			local pickupId = string.format("suburb_%02d_%s", idx, def.Id)
 			local c = def.PlaceholderColor
@@ -928,7 +908,7 @@ local function buildExpeditionSuburb(root: Folder, origin: Vector3): (Folder, { 
 			local part = makePart({
 				Name = pickupId,
 				Size = Vector3.new(sz[1], sz[2], sz[3]),
-				CFrame = CFrame.new(origin + entry.Offset),
+				CFrame = CFrame.new(origin + Vector3.new(entry.Offset.X, entry.Offset.Y, entry.Offset.Z)),
 				Color = Color3.fromRGB(c[1], c[2], c[3]),
 				Parent = pickupsFolder,
 			})

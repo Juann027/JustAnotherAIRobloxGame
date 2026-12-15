@@ -6,6 +6,10 @@
 	structural defenses, maintenance, occupancy, and host authority (Version 0.5.0).
 ]]
 
+local WindowProtection = if script
+	then require(script.Parent:WaitForChild("WindowProtection"))
+	else require("./WindowProtection")
+
 local ShelterLogic = {}
 
 export type RoomCondition = "Intact" | "Damaged" | "Unusable"
@@ -198,7 +202,8 @@ function ShelterLogic.IsHost(state: ShelterState, playerKey: string): boolean
 	return state.HostPlayerKey ~= nil and state.HostPlayerKey == playerKey
 end
 
--- Room Exposure (single source of truth via MatchStateLogic.Windows + structural window barricades)
+-- Room Exposure: a room is exposed when any of its windows is not protected at night.
+-- 0.7.3.1: protection is evaluated ONLY by WindowProtection (barricade construction).
 function ShelterLogic.IsRoomExposed(state: ShelterState, roomId: string, matchState: any?): boolean
 	local room = state.Rooms[roomId]
 	if not room or not matchState or not matchState.Windows then
@@ -206,15 +211,37 @@ function ShelterLogic.IsRoomExposed(state: ShelterState, roomId: string, matchSt
 	end
 	for _, winId in ipairs(room.Windows) do
 		local win = matchState.Windows[winId]
-		-- A window with an Intact Lv>=1 window_barricade defense is structurally protected
-		local defKey = "window_barricade:" .. winId
-		local def = state.Defenses[defKey]
-		local barricaded = def ~= nil and def.Level >= 1 and def.Condition == "Intact"
-		if win and win.State ~= "Covered" and not barricaded then
+		if win and not WindowProtection.IsSafeAtNight(win, state.Defenses) then
 			return true
 		end
 	end
 	return false
+end
+
+-- Finds the room that owns a window or door id (registered structural targets only).
+function ShelterLogic.FindRoomForTarget(state: ShelterState, targetKind: "Window" | "Door", targetId: string): RoomState?
+	for _, rid in ipairs(state.RoomOrder) do
+		local room = state.Rooms[rid]
+		local list = if targetKind == "Window" then room.Windows else room.Doors
+		if table.find(list, targetId) then
+			return room
+		end
+	end
+	return nil
+end
+
+-- Pure property check used to keep base storage / shelter actions inside the residential lot.
+-- (horizontal bounds only: basement, ground and upper floor all count; margin covers the gate edge)
+function ShelterLogic.IsPositionInsideProperty(position: any, config: any, margin: number?): boolean
+	local bounds = config.Shelter and config.Shelter.PropertyBounds
+	local origin = config.World and config.World.ShelterOrigin
+	if not bounds or not origin or not position then
+		return false
+	end
+	local m = margin or 2
+	local rx = position.X - origin.X
+	local rz = position.Z - origin.Z
+	return rx >= bounds.MinX - m and rx <= bounds.MaxX + m and rz >= bounds.MinZ - m and rz <= bounds.MaxZ + m
 end
 
 function ShelterLogic.IsRoomFunctionallyAvailable(state: ShelterState, roomId: string, matchState: any?): (boolean, string)
@@ -559,6 +586,24 @@ function ShelterLogic.StartConstructionProject(
 		if not dSpec then
 			return false, "Unknown defense type", nil
 		end
+		-- 0.7.3.1: a defense must target a registered structural element.
+		local ownerRoom: RoomState? = nil
+		if defenseKind == "window_barricade" then
+			ownerRoom = ShelterLogic.FindRoomForTarget(state, "Window", targetId)
+			if not ownerRoom or (matchState and matchState.Windows and not matchState.Windows[targetId]) then
+				return false, "Unknown window for barricade", nil
+			end
+		elseif defenseKind == "door_reinforcement" then
+			ownerRoom = ShelterLogic.FindRoomForTarget(state, "Door", targetId)
+			if not ownerRoom then
+				return false, "Unknown door for reinforcement", nil
+			end
+		elseif defenseKind == "room_reinforcement" then
+			ownerRoom = state.Rooms[targetId]
+			if not ownerRoom then
+				return false, "Unknown room for reinforcement", nil
+			end
+		end
 		local key = tostring(defenseKind) .. ":" .. targetId
 		local cur = state.Defenses[key]
 		local curLv = if cur then cur.Level else 0
@@ -569,7 +614,7 @@ function ShelterLogic.StartConstructionProject(
 		requirements = dSpec.Requirements
 		baseLabor = dSpec.LaborCost or 2
 		displayName = string.format("%s (%s) Lv%d", dSpec.DisplayName, targetId, targetLevel)
-		targetRoomId = if state.Rooms[targetId] then targetId else "living_room"
+		targetRoomId = if ownerRoom then ownerRoom.Id else "living_room"
 	elseif projectKind == "Repair" then
 		local room = state.Rooms[targetId]
 		if not room or not room.IsUnlocked then
@@ -740,6 +785,13 @@ function ShelterLogic.ContributeProjectLabor(
 		proj.Status = "Completed"
 		regLogic.ClearProjectAssignment(regState, projectId)
 		local effectMsg = applyCompletedProjectEffect(state, inventoryLogic, inventoryState, proj, config)
+		-- A barricaded window is physically closed (boards go over a closed sash).
+		if proj.DefenseKind == "window_barricade" and matchState and matchState.Windows then
+			local win = matchState.Windows[proj.TargetId]
+			if win then
+				win.OpenState = "Closed"
+			end
+		end
 		return true, effectMsg, true
 	end
 
@@ -782,6 +834,33 @@ function ShelterLogic.CancelConstructionProject(
 		regLogic.ClearProjectAssignment(regState, projectId)
 	end
 	return true, string.format("Cancelled %s (reserved materials released; %dE spent labor is not refunded).", proj.DisplayName, proj.CompletedLabor)
+end
+
+-- 0.7.3.1: Removing a built defense (e.g. taking a window barricade down) is a distinct,
+-- host-only action. Materials are not refunded (pending owner design decision) and removal
+-- is refused while a project on the same target is still active.
+function ShelterLogic.RemoveDefense(
+	state: ShelterState,
+	defenseKind: string,
+	targetId: string,
+	actorPlayerKey: string
+): (boolean, string)
+	if not ShelterLogic.IsHost(state, actorPlayerKey) then
+		return false, "Only the shelter host can remove defenses"
+	end
+	local key = defenseKind .. ":" .. targetId
+	local def = state.Defenses[key]
+	if not def then
+		return false, "There is no " .. defenseKind .. " on " .. targetId
+	end
+	if hasActiveProjectForTarget(state, "Defense", targetId) then
+		return false, "Finish or cancel the active project on " .. targetId .. " first"
+	end
+	state.Defenses[key] = nil
+	if defenseKind == "room_reinforcement" and state.Rooms[targetId] then
+		state.Rooms[targetId].DefenseLevel = 0
+	end
+	return true, string.format("Removed %s from %s (materials are not recovered).", defenseKind, targetId)
 end
 
 -- Legacy/convenience Upgrade API (routes cleanly through server-defined requirements + ConstructionProject)

@@ -11,6 +11,7 @@ local StateSyncRemote = Remotes:WaitForChild("StateSync") :: RemoteEvent
 local NotificationRemote = Remotes:WaitForChild("Notification") :: RemoteEvent
 local RequestSprintStateRemote = Remotes:WaitForChild("RequestSprintState") :: RemoteEvent
 local ContainerOpenedRemote = Remotes:WaitForChild("ContainerOpened") :: RemoteEvent
+local RequestWorldInteractionRemote = Remotes:WaitForChild("RequestWorldInteraction") :: RemoteEvent
 
 -- Client presentation hooks folder for Claude/Astra custom prompts, highlights & camera transitions
 local clientHooksFolder = ReplicatedStorage:FindFirstChild("ClientHooks")
@@ -363,8 +364,9 @@ local function triggerFocused(slot: string)
 	end
 	local prompt = if slot == "Secondary" then focusedPrompts.Secondary else focusedPrompts.Primary
 	if prompt and prompt.Parent and prompt.Enabled and shownPrompts[prompt] then
-		prompt:InputHoldBegin()
-		prompt:InputHoldEnd()
+		-- 0.7.3.1 (M1): never activate the native prompt. The server ignores ProximityPrompt.Triggered
+		-- and re-validates this request (slot, distance, line of sight, player state) before acting.
+		RequestWorldInteractionRemote:FireServer(prompt, slot)
 		promptScale.Scale = U.reduced and 1 or 0.94
 		TweenService:Create(promptScale, FOCUS_TWEEN, { Scale = 1 }):Play()
 	end

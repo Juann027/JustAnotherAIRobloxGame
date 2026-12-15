@@ -179,6 +179,19 @@ function SurvivorRegistry.Get(state: SurvivorRegistryState, survivorId: string):
 	return state.Survivors[survivorId]
 end
 
+-- S4 (0.7.3.1): every human who took part in Day 0, connected or not. Used to lock the match
+-- composition so a brief disconnect at the Day 0 -> Day 1 boundary cannot grant a Solo companion
+-- to a group that is actually multiplayer (and then keep it after the player rejoins).
+function SurvivorRegistry.GetHumanParticipantCount(state: SurvivorRegistryState): number
+	local count = 0
+	for _, rec in pairs(state.Survivors) do
+		if rec.SurvivorType == "Human" then
+			count += 1
+		end
+	end
+	return count
+end
+
 function SurvivorRegistry.GetPresentHumanCount(state: SurvivorRegistryState): number
 	local count = 0
 	for _, rec in pairs(state.Survivors) do
@@ -446,6 +459,34 @@ function SurvivorRegistry.ClearProjectAssignment(state: SurvivorRegistryState, p
 			end
 		end
 	end
+end
+
+-- C7 (0.7.3.1) provisional permission rule for directing a survivor's labor / assignment:
+-- a player directs their own human survivor; only the host directs NPCs; nobody directs another
+-- human; survivors away on an expedition cannot take shelter assignments.
+function SurvivorRegistry.CanDirectSurvivor(
+	state: SurvivorRegistryState,
+	actorUserId: number,
+	targetSurvivorId: string,
+	actorIsHost: boolean
+): (boolean, string)
+	local rec = state.Survivors[targetSurvivorId]
+	if not rec then
+		return false, "Survivor not found"
+	end
+	if rec.Team ~= "Home" then
+		return false, rec.DisplayName .. " is away on an expedition"
+	end
+	if rec.SurvivorType == "Human" then
+		if rec.UserId ~= actorUserId then
+			return false, "You cannot direct another player's survivor"
+		end
+		return true, "OK"
+	end
+	if not actorIsHost then
+		return false, "Only the shelter host can direct NPC survivors"
+	end
+	return true, "OK"
 end
 
 -- Labor assignment (1 active assignment per living survivor)
