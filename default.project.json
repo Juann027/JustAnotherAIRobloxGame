@@ -27,14 +27,31 @@
       "$className": "Workspace",
       "$properties": {
         "FilteringEnabled": true
+      },
+      "AuthoredMap": {
+        "$path": "map/AuthoredMap.rbxm"
       }
     },
     "Lighting": {
       "$className": "Lighting",
       "$properties": {
-        "ClockTime": 14,
-        "Brightness": 2,
-        "GlobalShadows": true
+        "Technology": "Future",
+        "ClockTime": 16.8,
+        "Brightness": 1.6,
+        "GlobalShadows": true,
+        "Ambient": [
+          0.17,
+          0.18,
+          0.2
+        ],
+        "OutdoorAmbient": [
+          0.36,
+          0.37,
+          0.39
+        ],
+        "EnvironmentDiffuseScale": 0.35,
+        "EnvironmentSpecularScale": 0.2,
+        "ExposureCompensation": -0.1
       }
     }
   }

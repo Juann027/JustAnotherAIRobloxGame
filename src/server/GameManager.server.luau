@@ -11,6 +11,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
@@ -143,44 +144,122 @@ local function isInShelterPhase(): boolean
 		or matchState.Phase == Config.Phases.Night
 end
 
+-- 0.7.2 lighting profiles (Future lighting, no Compatibility mode). Each phase tweens global lighting,
+-- post effects and the authored LightGroup fixtures (battery lanterns, daylight fill) instead of
+-- pushing Ambient/OutdoorAmbient up. Supermarket strip lights stay on (emergency circuit).
+local LIGHT_TWEEN = TweenInfo.new(3, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
+local function rgb(r: number, g: number, b: number): Color3
+	return Color3.fromRGB(r, g, b)
+end
+local LIGHTING_PROFILES: { [string]: any } = {
+	SupermarketCollection = {
+		Lighting = { ClockTime = 16.8, Brightness = 1.6, Ambient = rgb(44, 46, 50), OutdoorAmbient = rgb(92, 94, 100), ExposureCompensation = -0.1, EnvironmentDiffuseScale = 0.35, EnvironmentSpecularScale = 0.2 },
+		Atmosphere = { Density = 0.32, Offset = 0.1, Haze = 1.2, Glare = 0, Color = rgb(190, 192, 196), Decay = rgb(110, 108, 104) },
+		ColorCorrection = { Saturation = -0.22, Contrast = 0.1, Brightness = -0.02, TintColor = rgb(236, 240, 242) },
+		Bloom = { Intensity = 0.25, Size = 18, Threshold = 1.6 },
+		Groups = { ShelterLantern = 0, DayFill = 0.35, Supermarket = 1 },
+	},
+	ShelterDawn = {
+		Lighting = { ClockTime = 6.6, Brightness = 1.4, Ambient = rgb(56, 52, 54), OutdoorAmbient = rgb(120, 108, 104), ExposureCompensation = -0.05, EnvironmentDiffuseScale = 0.4, EnvironmentSpecularScale = 0.25 },
+		Atmosphere = { Density = 0.38, Offset = 0.15, Haze = 2, Glare = 0.2, Color = rgb(210, 190, 180), Decay = rgb(140, 110, 100) },
+		ColorCorrection = { Saturation = -0.18, Contrast = 0.06, Brightness = 0, TintColor = rgb(250, 240, 232) },
+		Bloom = { Intensity = 0.2, Size = 20, Threshold = 1.7 },
+		Groups = { ShelterLantern = 0.6, DayFill = 0.25, Supermarket = 1 },
+	},
+	ShelterDay = {
+		Lighting = { ClockTime = 12.5, Brightness = 2.2, Ambient = rgb(62, 60, 58), OutdoorAmbient = rgb(122, 120, 116), ExposureCompensation = 0, EnvironmentDiffuseScale = 0.45, EnvironmentSpecularScale = 0.3 },
+		Atmosphere = { Density = 0.28, Offset = 0.1, Haze = 1, Glare = 0, Color = rgb(200, 202, 204), Decay = rgb(120, 120, 118) },
+		ColorCorrection = { Saturation = -0.2, Contrast = 0.06, Brightness = 0, TintColor = rgb(245, 244, 240) },
+		Bloom = { Intensity = 0.15, Size = 18, Threshold = 1.8 },
+		Groups = { ShelterLantern = 0, DayFill = 1, Supermarket = 1 },
+	},
+	ShelterSunset = {
+		Lighting = { ClockTime = 17.9, Brightness = 1.5, Ambient = rgb(58, 46, 42), OutdoorAmbient = rgb(128, 90, 72), ExposureCompensation = 0, EnvironmentDiffuseScale = 0.35, EnvironmentSpecularScale = 0.3 },
+		Atmosphere = { Density = 0.36, Offset = 0.15, Haze = 2.2, Glare = 0.4, Color = rgb(220, 170, 140), Decay = rgb(160, 100, 80) },
+		ColorCorrection = { Saturation = -0.1, Contrast = 0.08, Brightness = 0, TintColor = rgb(255, 236, 220) },
+		Bloom = { Intensity = 0.25, Size = 22, Threshold = 1.5 },
+		Groups = { ShelterLantern = 0.8, DayFill = 0.35, Supermarket = 1 },
+	},
+	ShelterNight = {
+		Lighting = { ClockTime = 0.6, Brightness = 0.25, Ambient = rgb(14, 15, 22), OutdoorAmbient = rgb(28, 30, 42), ExposureCompensation = 0.15, EnvironmentDiffuseScale = 0.2, EnvironmentSpecularScale = 0.2 },
+		Atmosphere = { Density = 0.42, Offset = 0.2, Haze = 0.5, Glare = 0, Color = rgb(70, 78, 96), Decay = rgb(30, 34, 48) },
+		ColorCorrection = { Saturation = -0.3, Contrast = 0.1, Brightness = 0, TintColor = rgb(214, 222, 240) },
+		Bloom = { Intensity = 0.3, Size = 22, Threshold = 1.4 },
+		Groups = { ShelterLantern = 1, DayFill = 0, Supermarket = 1 },
+	},
+	Defeat = {
+		Lighting = { ClockTime = 0.5, Brightness = 0.2, Ambient = rgb(34, 16, 18), OutdoorAmbient = rgb(30, 14, 16), ExposureCompensation = 0, EnvironmentDiffuseScale = 0.2, EnvironmentSpecularScale = 0.2 },
+		Atmosphere = { Density = 0.45, Offset = 0.2, Haze = 1, Glare = 0, Color = rgb(80, 50, 50), Decay = rgb(40, 20, 20) },
+		ColorCorrection = { Saturation = -0.35, Contrast = 0.12, Brightness = -0.02, TintColor = rgb(240, 210, 210) },
+		Bloom = { Intensity = 0.2, Size = 20, Threshold = 1.6 },
+		Groups = { ShelterLantern = 0.5, DayFill = 0, Supermarket = 1 },
+	},
+}
+
+local function getLightingEffect(className: string): Instance
+	local name = "Profile" .. className
+	local effect = Lighting:FindFirstChild(name)
+	if not effect then
+		effect = Instance.new(className)
+		effect.Name = name
+		effect.Parent = Lighting
+	end
+	return effect :: Instance
+end
+
+local authoredLights: { Light } = {}
+for _, d in ipairs(world.AuthoredMap:GetDescendants()) do
+	if d:IsA("Light") then
+		table.insert(authoredLights, d)
+	end
+end
+
+local function applyLightingProfile(profileName: string)
+	local profile = LIGHTING_PROFILES[profileName]
+	if not profile then
+		return
+	end
+	-- ClockTime only tweens forward over short spans so the sun never swings backwards across the sky
+	local props = table.clone(profile.Lighting)
+	local delta = props.ClockTime - Lighting.ClockTime
+	if delta <= 0 or delta > 8 then
+		Lighting.ClockTime = props.ClockTime
+	end
+	TweenService:Create(Lighting, LIGHT_TWEEN, props):Play()
+	TweenService:Create(getLightingEffect("Atmosphere"), LIGHT_TWEEN, profile.Atmosphere):Play()
+	TweenService:Create(getLightingEffect("ColorCorrectionEffect"), LIGHT_TWEEN, profile.ColorCorrection):Play()
+	TweenService:Create(getLightingEffect("BloomEffect"), LIGHT_TWEEN, profile.Bloom):Play()
+	for _, light in ipairs(authoredLights) do
+		local holder = light.Parent
+		local group = holder and holder:GetAttribute("LightGroup")
+		local scale = if typeof(group) == "string" then profile.Groups[group] else nil
+		if scale ~= nil then
+			local base = (light:GetAttribute("BaseBrightness") or light.Brightness) :: number
+			light.Enabled = scale > 0
+			TweenService:Create(light, LIGHT_TWEEN, { Brightness = base * scale }):Play()
+			if holder and holder:IsA("BasePart") and holder.Material == Enum.Material.Neon and scale <= 0 then
+				holder.Material = Enum.Material.SmoothPlastic
+			elseif holder and holder:IsA("BasePart") and scale > 0 and holder.Material == Enum.Material.SmoothPlastic and group == "ShelterLantern" then
+				holder.Material = Enum.Material.Neon
+			end
+		end
+	end
+	Lighting:SetAttribute("LightingProfile", profileName)
+end
+
 local function applyLightingForPhase(phase: string)
 	if phase == Config.Phases.DayZero then
-		Lighting.ClockTime = 14.5
-		Lighting.Brightness = 2.0
-		Lighting.Ambient = Color3.fromRGB(115, 118, 122)
-		Lighting.OutdoorAmbient = Color3.fromRGB(130, 132, 136)
+		applyLightingProfile("SupermarketCollection")
 	elseif phase == Config.Phases.DawnRation then
-		Lighting.ClockTime = 6.3
-		Lighting.Brightness = 1.5
-		Lighting.Ambient = Color3.fromRGB(112, 108, 114)
-		Lighting.OutdoorAmbient = Color3.fromRGB(142, 128, 118)
+		applyLightingProfile("ShelterDawn")
 	elseif phase == Config.Phases.Day then
-		Lighting.ClockTime = 11.5
-		Lighting.Brightness = 1.9
-		Lighting.Ambient = Color3.fromRGB(110, 112, 116)
-		Lighting.OutdoorAmbient = Color3.fromRGB(135, 138, 142)
+		applyLightingProfile("ShelterDay")
 	elseif phase == Config.Phases.Sunset then
-		Lighting.ClockTime = 17.8
-		Lighting.Brightness = 1.2
-		Lighting.Ambient = Color3.fromRGB(95, 72, 62)
-		Lighting.OutdoorAmbient = Color3.fromRGB(130, 82, 58)
+		applyLightingProfile("ShelterSunset")
 	elseif phase == Config.Phases.Night then
-		Lighting.ClockTime = 1.0
-		Lighting.Brightness = 0.25
-		Lighting.Ambient = Color3.fromRGB(22, 24, 34)
-		Lighting.OutdoorAmbient = Color3.fromRGB(16, 18, 28)
+		applyLightingProfile("ShelterNight")
 	elseif phase == Config.Phases.MatchEnd then
-		if matchState.Outcome == "Victory" then
-			Lighting.ClockTime = 6.5
-			Lighting.Brightness = 1.8
-			Lighting.Ambient = Color3.fromRGB(115, 110, 105)
-			Lighting.OutdoorAmbient = Color3.fromRGB(145, 135, 120)
-		else
-			Lighting.ClockTime = 0.5
-			Lighting.Brightness = 0.2
-			Lighting.Ambient = Color3.fromRGB(40, 16, 18)
-			Lighting.OutdoorAmbient = Color3.fromRGB(30, 12, 14)
-		end
+		applyLightingProfile(if matchState.Outcome == "Victory" then "ShelterDawn" else "Defeat")
 	end
 end
 
@@ -1926,7 +2005,11 @@ RunService.Heartbeat:Connect(function(dt: number)
 			local char = p.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if rec and hum and rec.Survival.IsAlive then
-				local moving = hum.MoveDirection.Magnitude > 0.1
+				-- 0.7.2: Humanoid.MoveDirection is not replicated to the server (always 0 here), which kept
+				-- sprint from ever engaging; use the replicated horizontal velocity instead.
+				local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+				local v = if root then root.AssemblyLinearVelocity else Vector3.zero
+				local moving = Vector3.new(v.X, 0, v.Z).Magnitude > 2
 				local wantsSprint = (playerSprintIntent[p.UserId] == true) and moving
 				local isSprinting = SurvivalLogic.StepStamina(rec.Survival, dt, wantsSprint, Config.Stamina)
 				hum.WalkSpeed = if isSprinting then Config.Stamina.SprintSpeed else Config.Stamina.WalkSpeed

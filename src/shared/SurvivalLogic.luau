@@ -72,7 +72,7 @@ function SurvivalLogic.StepStamina(
 	survivor: SurvivorState,
 	dt: number,
 	wantsSprint: boolean,
-	staminaCfg: { SprintDrainPerSecond: number, RecoveryPerSecond: number, ExhaustionRecoveryThreshold: number }
+	staminaCfg: { SprintDrainPerSecond: number, RecoveryPerSecond: number, ExhaustionRecoveryThreshold: number, RecoveryDelay: number? }
 ): boolean
 	if not survivor.IsAlive then
 		survivor.Stamina = 0
@@ -80,9 +80,11 @@ function SurvivalLogic.StepStamina(
 		return false
 	end
 	survivor.Stamina = math.min(survivor.Stamina, survivor.MaxStamina)
+	local s = survivor :: any
 
 	if wantsSprint and not survivor.IsExhausted and survivor.Stamina > 0 then
 		survivor.Stamina = math.max(0, survivor.Stamina - staminaCfg.SprintDrainPerSecond * dt)
+		s.RecoveryCooldown = staminaCfg.RecoveryDelay or 0
 		if survivor.Stamina <= 0 then
 			survivor.IsExhausted = true
 			return false
@@ -90,6 +92,16 @@ function SurvivalLogic.StepStamina(
 		return true
 	end
 
+	-- 0.7.2: recovery only starts after RecoveryDelay seconds without sprinting
+	local cooldown = (s.RecoveryCooldown or 0) :: number
+	if cooldown > 0 then
+		local used = math.min(cooldown, dt)
+		s.RecoveryCooldown = cooldown - used
+		dt -= used
+		if dt <= 0 then
+			return false
+		end
+	end
 	survivor.Stamina = math.min(survivor.MaxStamina, survivor.Stamina + staminaCfg.RecoveryPerSecond * dt)
 	local threshold = math.min(survivor.MaxStamina, staminaCfg.ExhaustionRecoveryThreshold)
 	if survivor.IsExhausted and survivor.Stamina >= threshold then
