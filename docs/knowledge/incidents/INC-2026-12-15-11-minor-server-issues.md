@@ -16,5 +16,8 @@ tags: [incident]
 | S4 Composition exploit through the same count | Same fix as S3 | — |
 | S5 Unauthorized NPC labor | See [[incidents/INC-2026-12-15-07-labor-permissions]] | — |
 
-| Late joiners after Day 0 became fresh, healthy survivors with full Energy (`EnsureHumanSurvivor`, `onPlayerAdded`) | fixed-verified in logic: after the composition lock a new arrival gets no survivor record and observes; participants reconnect with their saved state | Lune test; join/rejoin needs Studio |
-| Disconnected Home survivors could not be fed by the host | Changed by owner decision D-003 item 6: eligible for rations, still unable to work; dusk consequences still apply | Lune test |
+| Late joiners after Day 0 became fresh, healthy survivors with full Energy (`EnsureHumanSurvivor`, `onPlayerAdded`) | Observer version verified live 2026-12-15; replaced 2026-12-16 by lobby admission: the server refuses and removes new players after the lock (`CheckMatchAdmission`), participants reconnect with their saved state | Lune tests; refusal not yet seen live |
+| Disconnected Home survivors could not be fed by the host | Changed by owner decision D-003 item 6: eligible for rations, still unable to work; dusk consequences still apply | Lune test; verified live 2026-12-15 |
+| People roster omitted a disconnected participant while the dawn screen listed them (found live 2026-12-15) | fixed-awaiting-studio: roster keeps them with `IsPresent = false`, shown as Offline, crew button disabled | Payload change; not yet seen live |
+| Reconnect: a survivor offline across dawn kept yesterday's daily assignment and came back "Assigned" (found by code review 2026-12-16) | fixed-verified: dawn clears the daily assignment for offline survivors too | Lune test fails without the fix |
+| Refusal wording for observers said "Dead survivors cannot…" | Moot: observers removed | — |

@@ -118,15 +118,24 @@ local function addRecord(state: SurvivorRegistryState, rec: SurvivorRecord)
 	state.Survivors[rec.SurvivorId] = rec
 end
 
--- 0.7.3.1 (owner decision): match participation is locked once the composition is locked after
--- Day 0. A human with an existing record is a participant and may reconnect; anyone else is a new
--- arrival and must not become an active survivor until the match restarts.
-function SurvivorRegistry.IsLateArrival(state: SurvivorRegistryState, userId: number): boolean
-	return state.CompositionLocked and state.Survivors[SurvivorRegistry.MakeHumanId(userId)] == nil
+-- 0.7.3.1 match admission (owner decision, lobby model): the people who are in the match when it
+-- starts are its participants; nobody else may enter an ongoing match. Until the lobby and
+-- matchmaking system exists, the Day 0 phase is the admission window (the composition locks at
+-- the Day 0 -> Day 1 boundary). After the lock, only humans with an existing survivor record may
+-- (re)connect. This is the single server-side admission check: the future lobby should feed its
+-- participant list into the registry before the lock and keep calling this function.
+function SurvivorRegistry.CheckMatchAdmission(state: SurvivorRegistryState, userId: number): (boolean, string?)
+	if not state.CompositionLocked then
+		return true, nil
+	end
+	if state.Survivors[SurvivorRegistry.MakeHumanId(userId)] ~= nil then
+		return true, nil
+	end
+	return false, "This match has already started and only its original survivors can rejoin. Please join another server."
 end
 
 -- Human join/rejoin: preserves existing survival & Energy state if player reconnects mid-match.
--- Returns nil for a new arrival after the composition lock (see IsLateArrival).
+-- Returns nil for a new arrival after the composition lock (see CheckMatchAdmission).
 function SurvivorRegistry.EnsureHumanSurvivor(
 	state: SurvivorRegistryState,
 	userId: number,
@@ -313,12 +322,17 @@ function SurvivorRegistry.RenewDailyEnergyAtDawn(state: SurvivorRegistryState, d
 			local maxE = SurvivorRegistry.ComputeMaxDailyEnergy(rec.Survival, config)
 			rec.MaxEnergy = maxE
 			rec.RemainingEnergy = maxE
-			if rec.IsPresent then
-				if rec.ActiveProjectId then
+			if rec.ActiveProjectId then
+				if rec.IsPresent then
 					rec.BehaviorState = "Assigned"
-				else
-					rec.Assignment = "Idle"
-					rec.AssignedRoomId = nil
+				end
+			else
+				-- 0.7.3.1: yesterday's daily assignment ends for offline survivors too, so a reconnect
+				-- restores the same state a connected survivor would have (BehaviorState stays
+				-- Unavailable until they return).
+				rec.Assignment = "Idle"
+				rec.AssignedRoomId = nil
+				if rec.IsPresent then
 					rec.BehaviorState = "Idle"
 				end
 			end
@@ -498,6 +512,49 @@ function SurvivorRegistry.CanDirectSurvivor(
 		return false, "Only the shelter host can direct NPC survivors"
 	end
 	return true, "OK"
+end
+
+-- 0.7.3.1: validates a labor contributor selection. Every named survivor must be one the actor
+-- may direct (CanDirectSurvivor), alive, at home and connected. Any invalid entry rejects the
+-- whole selection with a reason; no other survivor's Energy is ever substituted. An empty or
+-- missing selection means "my own labor".
+function SurvivorRegistry.ValidateLaborContributors(
+	state: SurvivorRegistryState,
+	actorUserId: number,
+	actorIsHost: boolean,
+	raw: any
+): ({ string }?, string?)
+	local selfId = SurvivorRegistry.MakeHumanId(actorUserId)
+	if raw == nil or (typeof(raw) == "table" and #raw == 0) then
+		return { selfId }, nil
+	end
+	if typeof(raw) ~= "table" then
+		return nil, "Invalid crew selection"
+	end
+	local out: { string } = {}
+	for _, v in ipairs(raw) do
+		if typeof(v) ~= "string" then
+			return nil, "Invalid crew selection"
+		end
+		if not table.find(out, v) then
+			local rec = state.Survivors[v]
+			if not rec then
+				return nil, "A selected survivor no longer exists"
+			end
+			if not rec.Survival.IsAlive then
+				return nil, rec.DisplayName .. " has died and cannot work"
+			end
+			if not rec.IsPresent then
+				return nil, rec.DisplayName .. " is offline and cannot contribute labor"
+			end
+			local ok, reason = SurvivorRegistry.CanDirectSurvivor(state, actorUserId, v, actorIsHost)
+			if not ok then
+				return nil, reason
+			end
+			table.insert(out, v)
+		end
+	end
+	return out, nil
 end
 
 -- Labor assignment (1 active assignment per living survivor)

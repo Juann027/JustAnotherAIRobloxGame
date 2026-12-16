@@ -22,7 +22,7 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 | Economy and simulator | [[incidents/INC-2026-12-15-03-economy-simulator]], [[lessons/L-002-fail-loudly]] |
 | Rations, composition, barter | [[incidents/INC-2026-12-15-11-minor-server-issues]] |
 | Visuals, props, map art, assets | [[incidents/INC-2026-12-15-12-owner-assets-not-integrated]], [[lessons/L-005-use-supplied-assets-first]] |
-| Joining, reconnecting, composition | [[decisions/D-003-pending-owner-decisions]] (decisions 4 and 6) |
+| Joining, reconnecting, composition | [[decisions/D-003-pending-owner-decisions]] (decisions 4 and 6), [[audit-log/2026-12-16-0.7.3.1-final-corrections]] |
 | Any report of a fix | [[lessons/L-004-claims-need-evidence]] |
 
 ## Folders

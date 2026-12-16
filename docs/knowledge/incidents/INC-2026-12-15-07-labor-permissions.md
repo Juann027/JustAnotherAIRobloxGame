@@ -25,6 +25,8 @@ tags: [incident]
 
 **Live Studio (2026-12-15, build 5f8fff6).** Two clients. Non-host Player2: ration UpdateDraft/Confirm refused; a contribution naming Player1 spent only Player2's Energy (P1 4, P2 3); Player2's own labor completed the host's barricade; RemoveDefense, StartNpcExpedition, SetAssignment (NPC and other human) and AcceptCandidate refused with host-only messages. A host contribution naming a disconnected survivor spent the host's Energy instead. See [[audit-log/2026-12-15-0.7.3.1-live-studio]].
 
-**Prevention rule.** Every action that names a survivor checks who may direct that survivor.
+**Follow-up (2026-12-16).** The live pass showed that an invalid selection was silently replaced by the actor's own labor (a host naming a disconnected survivor spent the host's Energy). `SurvivorRegistry.ValidateLaborContributors` now refuses the whole request with a reason (offline, dead, away, another player's survivor, NPC for a non-host, unknown id); an empty selection still means "my own labor". Lune test; not yet seen live.
+
+**Prevention rule.** Every action that names a survivor checks who may direct that survivor, and refuses rather than substitutes.
 
 **Related.** [[decisions/D-003-pending-owner-decisions]]

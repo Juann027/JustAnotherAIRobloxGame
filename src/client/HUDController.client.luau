@@ -839,8 +839,7 @@ local function refresh()
 	date.Text = zero and "DAY  00" or ("DAY  %02d"):format(s.DayNumber)
 	phase.Text = zero and "MARKET" or away and "FIELD" or s.Phase:upper()
 	hp.Visible = life.Health < 100 and clock.Visible
-	-- 0.7.3.1: players who arrived after the Day 0 composition lock observe without a survivor.
-	hp.Text = s.IsObserver and "OBSERVING" or life.IsAlive and ("HP  %d / %d"):format(life.Health, life.MaxHealth) or "DECEASED"
+	hp.Text = life.IsAlive and ("HP  %d / %d"):format(life.Health, life.MaxHealth) or "DECEASED"
 	bag.Visible = zero or away
 	bag.Position = UDim2.new(1, -14, 0, small and 104 or 10)
 	capacity.Text = ("PACK    %d / %d"):format(bp.UsedSlots, bp.Capacity)

@@ -106,7 +106,7 @@ return function(root, width, s, v, draw, open, send, arrivals)
 	local crew = {}
 	local energy = 0
 	for _, r in s.Survivors do
-		if v.crew[r.SurvivorId] and r.Team == "Home" and r.Survival.IsAlive and r.RemainingEnergy > 0 then
+		if v.crew[r.SurvivorId] and r.IsPresent ~= false and r.Team == "Home" and r.Survival.IsAlive and r.RemainingEnergy > 0 then
 			table.insert(crew, r.SurvivorId)
 			energy += r.RemainingEnergy
 		end
@@ -354,7 +354,9 @@ return function(root, width, s, v, draw, open, send, arrivals)
 			local on = table.find(crew, id) ~= nil
 			local y = a:take(165)
 			local f = U.card(root, r, 0, y, left, 87)
+			-- 0.7.3.1: disconnected participants stay listed as Offline (no labor or tasks).
 			local status = not life.IsAlive and "Deceased"
+				or r.IsPresent == false and "Offline"
 				or r.Team ~= "Home" and "Away"
 				or r.RemainingEnergy <= 0 and "Resting"
 				or "Available"
@@ -391,7 +393,9 @@ return function(root, width, s, v, draw, open, send, arrivals)
 			U.button(f, on and "On crew" or "Add to crew", 10, 117, w, 42, function()
 				v.crew[id] = not on
 				change("person", id)
-			end, on, status ~= "Available" and status)
+			end, on, status ~= "Available" and status
+				or r.SurvivorType == "Human" and id ~= s.LocalSurvivorId and "Only they can commit their labor."
+				or r.SurvivorType == "NPC" and hostOnly)
 			U.button(f, "Assignment", 18 + w, 117, w, 42, function()
 				change("person", id)
 			end)
@@ -409,7 +413,9 @@ return function(root, width, s, v, draw, open, send, arrivals)
 		end, true)
 		if selected then
 			b:text(selected.DisplayName, U.paper, 32, U.title, 22)
-			if selected.Team == "Home" and selected.Survival.IsAlive then
+			if selected.IsPresent == false then
+				b:text("Offline. Still eligible for rations; no labor or tasks until they reconnect.", U.muted, 40)
+			elseif selected.Team == "Home" and selected.Survival.IsAlive then
 				b:tabs(
 					{ "Idle", "Maintenance", "Upgrade", "Unlock", "Construction", "Production" },
 					({ ShelterMaintenance = "Maintenance", RoomUnlockWork = "Unlock" })[selected.Assignment]

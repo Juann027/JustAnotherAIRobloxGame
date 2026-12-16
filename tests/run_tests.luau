@@ -1435,9 +1435,9 @@ runTest("0.7.3.1 final: composition lock refuses new survivors after Day 0; part
 	local reg = SurvivorRegistry.New()
 	local a = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "A", Config, 0) :: any
 	SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "B", Config, 0)
-	assertEq(SurvivorRegistry.IsLateArrival(reg, 303), false, "joining during Day 0 is allowed")
+	assertEq((SurvivorRegistry.CheckMatchAdmission(reg, 303)), true, "joining during Day 0 is allowed")
 	SurvivorRegistry.LockMatchComposition(reg, 2, Config)
-	assertEq(SurvivorRegistry.IsLateArrival(reg, 303), true, "new arrival after lock is late")
+	assertEq((SurvivorRegistry.CheckMatchAdmission(reg, 303)), false, "new player is refused after the match starts")
 	assertEq(SurvivorRegistry.EnsureHumanSurvivor(reg, 303, "Late", Config, 2), nil, "late arrival gets no survivor")
 	assertEq(SurvivorRegistry.Get(reg, SurvivorRegistry.MakeHumanId(303)), nil, "no record was created")
 	assertEq(SurvivorRegistry.GetHumanParticipantCount(reg), 2, "participant count unchanged")
@@ -1447,7 +1447,7 @@ runTest("0.7.3.1 final: composition lock refuses new survivors after Day 0; part
 	a.Survival.Health = 40
 	a.Survival.ConsecutiveMissedFoodDays = 1
 	SurvivorRegistry.MarkHumanDisconnected(reg, 101)
-	assertEq(SurvivorRegistry.IsLateArrival(reg, 101), false, "existing participant is not a late arrival")
+	assertEq((SurvivorRegistry.CheckMatchAdmission(reg, 101)), true, "original participant may reconnect")
 	local back = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "A", Config, 3) :: any
 	assertEq(back, a, "same record returned on reconnect")
 	assertEq(back.IsPresent, true, "present again")
@@ -1456,7 +1456,7 @@ runTest("0.7.3.1 final: composition lock refuses new survivors after Day 0; part
 	assertEq(back.Survival.ConsecutiveMissedFoodDays, 1, "deprivation not reset by reconnecting")
 
 	SurvivorRegistry.Reset(reg, Config)
-	assertEq(SurvivorRegistry.IsLateArrival(reg, 303), false, "a restarted match accepts new players again")
+	assertEq((SurvivorRegistry.CheckMatchAdmission(reg, 303)), true, "a restarted match accepts new players again")
 end)
 
 runTest("0.7.3.1 final: disconnected Home survivors can be fed but cannot work, and still face dusk consequences", function()
@@ -1475,7 +1475,7 @@ runTest("0.7.3.1 final: disconnected Home survivors can be fed but cannot work, 
 	assertEq((RationLogic.GetEligibility(h)), true, "connected Home survivor is eligible")
 
 	assertEq((SurvivorRegistry.CanSpendEnergy(reg, { off.SurvivorId }, 1, "Home")), false, "disconnected survivor cannot spend Energy")
-	assertEq((SurvivorRegistry.SetAssignment(reg, off.SurvivorId, "Maintenance")), false, "disconnected survivor cannot be assigned")
+	assertEq((SurvivorRegistry.SetAssignment(reg, off.SurvivorId, "ShelterMaintenance")), false, "disconnected survivor cannot be assigned")
 
 	-- Dusk consequences still apply while offline
 	local missedBefore = off.Survival.ConsecutiveMissedFoodDays
@@ -1514,6 +1514,97 @@ runTest("0.7.3.1 final: door reinforcement only on physical doors; voluntary lab
 	-- ...but only the survivor's own player may direct them
 	assertEq((SurvivorRegistry.CanDirectSurvivor(reg, 101, helper.SurvivorId, true)), false, "host cannot direct another human's labor")
 	assertEq((SurvivorRegistry.CanDirectSurvivor(reg, 202, helper.SurvivorId, false)), true, "a player directs their own labor")
+end)
+
+runTest("0.7.3.1 lobby: admission refusal has a reason; offline Day 0 participants stay admitted", function()
+	local reg = SurvivorRegistry.New()
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "A", Config, 0)
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "B", Config, 0)
+	SurvivorRegistry.MarkHumanDisconnected(reg, 202) -- left during Day 0
+	SurvivorRegistry.LockMatchComposition(reg, SurvivorRegistry.GetHumanParticipantCount(reg), Config)
+	local ok, reason = SurvivorRegistry.CheckMatchAdmission(reg, 909)
+	assertEq(ok, false, "outsider refused")
+	assertTrue(type(reason) == "string" and string.find(reason :: string, "already started", 1, true) ~= nil, "refusal explains why")
+	assertEq((SurvivorRegistry.CheckMatchAdmission(reg, 202)), true, "a Day 0 participant who left before the lock may still return")
+	assertEq(reg.MatchMode, "Multiplayer", "the offline Day 0 participant still counts toward composition")
+end)
+
+runTest("0.7.3.1 reconnect: backpack, team, death and daily assignment survive a disconnect correctly", function()
+	local reg = SurvivorRegistry.New()
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local a = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "A", Config, 0) :: any
+	local b = SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "B", Config, 0) :: any
+	local c = SurvivorRegistry.EnsureHumanSurvivor(reg, 303, "C", Config, 0) :: any
+	SurvivorRegistry.LockMatchComposition(reg, 3, Config)
+
+	-- Backpack: the same entries come back (no loss, no re-collection)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "wood_planks", 2, ItemCatalog)
+	local before = InventoryLogic.EnsurePlayer(inv, "101")
+	local countBefore = #before.Entries
+	SurvivorRegistry.MarkHumanDisconnected(reg, 101)
+	assertEq(InventoryLogic.EnsurePlayer(inv, "101"), before, "same backpack after reconnect")
+	assertEq(#before.Entries, countBefore, "backpack entries kept")
+
+	-- Team: a survivor who disconnects on an expedition is still on it after reconnecting
+	b.Team = "Expedition"
+	SurvivorRegistry.MarkHumanDisconnected(reg, 202)
+	assertEq(b.BehaviorState, "Unavailable", "offline survivor is unavailable")
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "B", Config, 2)
+	assertEq(b.Team, "Expedition", "team kept on reconnect")
+
+	-- Death: dying while offline is not undone by reconnecting
+	SurvivorRegistry.MarkHumanDisconnected(reg, 303)
+	c.Survival.IsAlive = false
+	c.Survival.Health = 0
+	c.BehaviorState = "Dead"
+	local back = SurvivorRegistry.EnsureHumanSurvivor(reg, 303, "C", Config, 3) :: any
+	assertEq(back.Survival.IsAlive, false, "still dead after reconnect")
+	assertEq(back.BehaviorState, "Dead", "behaviour stays Dead")
+
+	-- Daily assignment: an offline survivor's assignment ends at dawn like everyone else's
+	local back1 = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "A", Config, 1) :: any
+	assertEq((SurvivorRegistry.SetAssignment(reg, back1.SurvivorId, "ShelterMaintenance")), true, "assigned while connected")
+	SurvivorRegistry.MarkHumanDisconnected(reg, 101)
+	SurvivorRegistry.RenewDailyEnergyAtDawn(reg, 2, Config)
+	assertEq(a.Assignment, "Idle", "stale daily assignment cleared while offline")
+	assertEq(a.BehaviorState, "Unavailable", "still unavailable until reconnect")
+	assertEq(a.RemainingEnergy, a.MaxEnergy, "dawn Energy renewal is the same as for connected survivors")
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "A", Config, 2)
+	assertEq(a.BehaviorState, "Idle", "reconnects idle, as a connected survivor would be")
+end)
+
+runTest("0.7.3.1 labor: invalid crew selections are refused, never substituted", function()
+	local reg = SurvivorRegistry.New()
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 0)
+	local p2 = SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "P2", Config, 0) :: any
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 303, "Off", Config, 0)
+	SurvivorRegistry.LockMatchComposition(reg, 1, Config) -- Solo mode adds an NPC companion
+	local npcId
+	for id, rec in reg.Survivors do
+		if rec.SurvivorType == "NPC" then npcId = id end
+	end
+	assertTrue(npcId ~= nil, "companion exists")
+	SurvivorRegistry.MarkHumanDisconnected(reg, 303)
+	local host, me = 101, SurvivorRegistry.MakeHumanId(101)
+
+	local ids = SurvivorRegistry.ValidateLaborContributors(reg, host, true, nil)
+	assertEq(ids and ids[1], me, "no selection means own labor")
+	ids = SurvivorRegistry.ValidateLaborContributors(reg, host, true, { me, npcId })
+	assertEq(ids and #ids, 2, "host may add a Home NPC")
+
+	local bad, err = SurvivorRegistry.ValidateLaborContributors(reg, host, true, { SurvivorRegistry.MakeHumanId(303) })
+	assertEq(bad, nil, "offline survivor refused")
+	assertTrue(err ~= nil and string.find(err, "offline", 1, true) ~= nil, "reason names the offline survivor")
+	bad = SurvivorRegistry.ValidateLaborContributors(reg, host, true, { me, p2.SurvivorId })
+	assertEq(bad, nil, "another player's survivor refused, even next to a valid one")
+	bad = SurvivorRegistry.ValidateLaborContributors(reg, 202, false, { npcId })
+	assertEq(bad, nil, "non-host cannot add an NPC")
+	bad = SurvivorRegistry.ValidateLaborContributors(reg, host, true, { "ghost" })
+	assertEq(bad, nil, "unknown id refused")
+	bad = SurvivorRegistry.ValidateLaborContributors(reg, host, true, "x")
+	assertEq(bad, nil, "malformed selection refused")
+	local own = SurvivorRegistry.ValidateLaborContributors(reg, 202, false, { p2.SurvivorId })
+	assertEq(own and own[1], p2.SurvivorId, "a non-host may still volunteer their own labor")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

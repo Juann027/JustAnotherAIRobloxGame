@@ -110,14 +110,9 @@ local function isAuthorizedDev(player: Player): boolean
 	return false
 end
 
--- 0.7.3.1: read-only survival snapshot shown to observers (late arrivals after the composition
--- lock). It is never stored in the registry and never counts as a participant.
-local OBSERVER_SURVIVAL = (function()
-	local s = SurvivalLogic.NewSurvivor(Config.Survival)
-	s.IsAlive = false
-	s.Health = 0
-	return s
-end)()
+-- 0.7.3.1: players refused by match admission (lobby model). They are kicked at once; this set
+-- keeps the short window before removal from touching match state.
+local refusedPlayers: { [Player]: boolean } = {}
 
 local function isPlayerAliveAndActive(player: Player): boolean
 	local rec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
@@ -535,8 +530,10 @@ local function buildRosterPayload()
 	local roster = {}
 	for _, sid in ipairs(survivorRegistry.SurvivorOrder) do
 		local rec = survivorRegistry.Survivors[sid]
-		if rec and (rec.SurvivorType == "NPC" or rec.IsPresent) then
+		-- 0.7.3.1: disconnected participants stay in the People roster, marked offline.
+		if rec then
 			table.insert(roster, {
+				IsPresent = rec.IsPresent,
 				SurvivorId = rec.SurvivorId,
 				SurvivorType = rec.SurvivorType,
 				UserId = rec.UserId,
@@ -783,13 +780,18 @@ local function buildProductionPayload()
 end
 
 local function buildStatePayloadForPlayer(player: Player)
+	if refusedPlayers[player] then
+		return nil
+	end
+	-- 0.7.3.1: only admitted participants have a survivor record (see CheckMatchAdmission).
+	local humanRec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
+	if humanRec == nil then
+		return nil
+	end
 	local key = getPlayerKey(player)
 	local bp = InventoryLogic.EnsurePlayer(inventoryState, key)
-	-- 0.7.3.1: a player who arrived after the composition lock is an observer with no survivor record.
-	local humanRec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
-	local isObserver = humanRec == nil
-	local localSurvivorId = if humanRec then humanRec.SurvivorId else ("observer:" .. tostring(player.UserId))
-	local localSurvival = if humanRec then humanRec.Survival else OBSERVER_SURVIVAL
+	local localSurvivorId = humanRec.SurvivorId
+	local localSurvival = humanRec.Survival
 	local accessFilter = getContainerAccessFilter()
 
 	local bpEntries = {}
@@ -918,7 +920,6 @@ local function buildStatePayloadForPlayer(player: Player)
 		},
 		Survivors = buildRosterPayload(),
 		LocalSurvivorId = localSurvivorId,
-		IsObserver = isObserver,
 		TeamEnergy = {
 			Home = homeEnergy,
 			Expedition = expeditionEnergy,
@@ -937,7 +938,10 @@ end
 
 local function broadcastState()
 	for _, player in ipairs(Players:GetPlayers()) do
-		StateSyncRemote:FireClient(player, buildStatePayloadForPlayer(player))
+		local payload = buildStatePayloadForPlayer(player)
+		if payload then
+			StateSyncRemote:FireClient(player, payload)
+		end
 	end
 end
 
@@ -1165,7 +1169,10 @@ local function restartMatch(initiatedBy: Player?)
 	resetExpeditionSiteVisuals()
 
 	for _, player in ipairs(Players:GetPlayers()) do
-		-- Composition is unlocked after Reset, so every connected player (observers included) joins.
+		-- Composition is unlocked after Reset; every connected player is an admitted participant.
+		if refusedPlayers[player] then
+			continue
+		end
 		local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, 0) :: any
 		local pk = getPlayerKey(player)
 		if not table.find(playerJoinOrder, pk) then
@@ -1659,26 +1666,16 @@ RequestInventoryActionRemote.OnServerEvent:Connect(function(player: Player, payl
 end)
 
 -- Shelter Management, Upgrades & Maintenance Remote (with Labor & Energy)
--- C7 (0.7.3.1) provisional permissions: every player controls their own labor; nobody spends another
--- human's Energy. NPC labor is directed by the host only (ordinary players contribute themselves).
-local function sanitizeContributorIds(player: Player, raw: unknown): { string }
-	local selfId = SurvivorRegistry.MakeHumanId(player.UserId)
+-- C7 (0.7.3.1, owner decision): every player controls their own labor; nobody spends another
+-- human's Energy. NPC labor is directed by the host only. An invalid selection (another player,
+-- an offline, dead or absent survivor) is refused with a reason; nothing is substituted.
+local function resolveContributors(player: Player, raw: unknown): { string }?
 	local isHost = ShelterLogic.IsHost(shelterState, getPlayerKey(player))
-	if typeof(raw) == "table" and #raw > 0 then
-		local out: { string } = {}
-		for _, v in ipairs(raw :: { any }) do
-			if typeof(v) == "string" and not table.find(out, v) then
-				local rec = SurvivorRegistry.Get(survivorRegistry, v)
-				if rec and (v == selfId or (isHost and rec.SurvivorType == "NPC" and rec.Team == "Home")) then
-					table.insert(out, v)
-				end
-			end
-		end
-		if #out > 0 then
-			return out
-		end
+	local ids, err = SurvivorRegistry.ValidateLaborContributors(survivorRegistry, player.UserId, isHost, raw)
+	if not ids then
+		notifyPlayer(player, "Crew refused: " .. (err or "invalid selection") .. ".", "Warning")
 	end
-	return { selfId }
+	return ids
 end
 
 -- Shelter actions that touch base resources or shelter labor need physical presence at home (C1).
@@ -1715,7 +1712,8 @@ RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payloa
 	if action == "ApplyUpgrade" then
 		local upgradeId = (payload :: any).UpgradeId
 		if typeof(upgradeId) ~= "string" then return end
-		local contributors = sanitizeContributorIds(player, (payload :: any).ContributorIds)
+		local contributors = resolveContributors(player, (payload :: any).ContributorIds)
+		if not contributors then return end
 		local ok, msg = ShelterLogic.ApplyUpgrade(
 			shelterState,
 			InventoryLogic,
@@ -1757,7 +1755,8 @@ RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payloa
 		local projectId = (payload :: any).ProjectId
 		local laborAmt = if typeof((payload :: any).LaborAmount) == "number" then (payload :: any).LaborAmount else nil
 		if typeof(projectId) ~= "string" then return end
-		local contributors = sanitizeContributorIds(player, (payload :: any).ContributorIds)
+		local contributors = resolveContributors(player, (payload :: any).ContributorIds)
+		if not contributors then return end
 		local ok, msg = ShelterLogic.ContributeProjectLabor(
 			shelterState, InventoryLogic, inventoryState, projectId, contributors, laborAmt,
 			ItemCatalog, Config, matchState, SurvivorRegistry, survivorRegistry
@@ -1801,7 +1800,8 @@ RequestShelterActionRemote.OnServerEvent:Connect(function(player: Player, payloa
 		if not isInShelterPhase() then return end
 		local roomId = (payload :: any).RoomId
 		if typeof(roomId) ~= "string" then return end
-		local contributors = sanitizeContributorIds(player, (payload :: any).ContributorIds)
+		local contributors = resolveContributors(player, (payload :: any).ContributorIds)
+		if not contributors then return end
 		local ok, msg = ShelterLogic.ApplyRoomMaintenance(
 			shelterState,
 			InventoryLogic,
@@ -1953,7 +1953,8 @@ RequestProductionActionRemote.OnServerEvent:Connect(function(player: Player, pay
 	if typeof(action) ~= "string" then return end
 
 	if action == "PlantGarden" then
-		local contributors = sanitizeContributorIds(player, (payload :: any).ContributorIds)
+		local contributors = resolveContributors(player, (payload :: any).ContributorIds)
+		if not contributors then return end
 		local ok, msg = ProductionLogic.PlantGardenPlot(
 			productionState, shelterState, ShelterLogic, InventoryLogic, inventoryState,
 			SurvivorRegistry, survivorRegistry, contributors, ItemCatalog, Config, matchState
@@ -2142,27 +2143,27 @@ end)
 local function onPlayerAdded(player: Player)
 	local key = getPlayerKey(player)
 
-	-- 0.7.3.1 (owner decision): after the Day 0 composition lock, only existing participants may
-	-- (re)join as survivors. A new arrival becomes an observer: no survivor record, no Energy, no
-	-- host eligibility, and every action is refused by isPlayerAliveAndActive.
+	-- 0.7.3.1 (owner decision, lobby model): admission is enforced here, before any state is
+	-- created. A player who was not a participant when the match composition locked is refused and
+	-- removed; original participants reconnect with their saved survivor, backpack and team.
+	local admitted, refusal = SurvivorRegistry.CheckMatchAdmission(survivorRegistry, player.UserId)
+	if not admitted then
+		refusedPlayers[player] = true
+		player:Kick(refusal)
+		return
+	end
 	local existingRec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
-	local isLateArrival = SurvivorRegistry.IsLateArrival(survivorRegistry, player.UserId)
 
-	if not isLateArrival and not table.find(playerJoinOrder, key) then
+	if not table.find(playerJoinOrder, key) then
 		table.insert(playerJoinOrder, key)
 	end
 	ShelterLogic.AssignHostIfNeeded(shelterState, playerJoinOrder)
 	InventoryLogic.EnsurePlayer(inventoryState, key)
 
 	local wasOnExpedition = existingRec ~= nil and existingRec.Team == "Expedition"
-	local rec = if isLateArrival
-		then nil
-		else SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
+	local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
 	if rec and not wasOnExpedition then
 		rec.Location = if matchState.Phase == Config.Phases.DayZero then "Supermarket" else "living_room"
-	end
-	if isLateArrival then
-		notifyPlayer(player, "This match's survivors were set on Day 0. You are observing until the match restarts.", "Info")
 	end
 
 	local function handleCharacter()
@@ -2197,6 +2198,10 @@ end
 
 local function onPlayerRemoving(player: Player)
 	playerSprintIntent[player.UserId] = nil
+	if refusedPlayers[player] then
+		refusedPlayers[player] = nil
+		return
+	end
 	local key = getPlayerKey(player)
 	local idx = table.find(playerJoinOrder, key)
 	if idx then
