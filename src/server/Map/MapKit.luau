@@ -540,9 +540,40 @@ return function(R)
 	local P = {}
 	Kit.Props = P
 
+	-- 0.7.4a: where an owner model stands in for this placeholder. `cf` is the floor point under the
+	-- prop, facing the prop's front (LookVector). The server's OwnerAssetDresser reads these attributes;
+	-- the placeholder stays as-is until the owner's model is imported (docs/ASSET_IMPORT.md).
+	function Kit.ownerPivot(inst: Instance, assetKey: string, cf, span: number?)
+		inst:SetAttribute("AssetKey", assetKey)
+		inst:SetAttribute("OwnerPivot", cf)
+		if span then
+			inst:SetAttribute("OwnerSpan", span)
+		end
+		return inst
+	end
+
+	-- 0.7.4a: invisible volume that each client fills with decorative owner models from a shelf pool
+	-- (AssetRegistry pools). Decor has no prompt, no ItemId and no collision: it is never loot.
+	-- front: which local face the products face ("-Z", "+Z", "-X", "+X"); items stand on the bottom face.
+	function Kit.decorVolume(parent, name, cf, size, pool: string, front: string?, clearance: number?)
+		return Kit.part(parent, name, size, cf, C.White, M.SmoothPlastic, {
+			Transparency = 1,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+			Attributes = { DecorPool = pool, DecorFront = front or "-Z", DecorClearance = clearance or size.Y },
+		})
+	end
+
+	-- An empty spot for an owner model that has no placeholder (decor, electronics, equipment).
+	function Kit.ownerSpot(parent, name, cf, assetKey: string)
+		local a = Kit.anchor(parent, name, cf * CFrame.new(0, 0.5, 0), { OwnerSpot = true }, Vector3.new(0.5, 0.5, 0.5))
+		return Kit.ownerPivot(a, assetKey, cf)
+	end
+
 	function P.couch(parent, cf, color)
 		local m = Kit.model("Couch", parent)
-		m:SetAttribute("AssetKey", "prop_furniture_couch")
+		Kit.ownerPivot(m, "prop_furniture_couch", cf)
 		color = color or C.Fabric
 		Kit.part(m, "Base", Vector3.new(7, 1.3, 3), cf * CFrame.new(0, 0.95, 0), color, M.Fabric)
 		Kit.part(m, "Back", Vector3.new(7, 2.2, 0.8), cf * CFrame.new(0, 2, 1.1), color, M.Fabric)
@@ -557,6 +588,7 @@ return function(R)
 
 	function P.table(parent, cf, w, d, h, color)
 		local m = Kit.model("Table", parent)
+		Kit.ownerPivot(m, if h >= 2.5 then "prop_furniture_dining_table" else "prop_furniture_coffee_table", cf)
 		color = color or C.Wood
 		Kit.part(m, "Top", Vector3.new(w, 0.3, d), cf * CFrame.new(0, h - 0.15, 0), color, M.Wood)
 		for sx = -1, 1, 2 do
@@ -571,6 +603,7 @@ return function(R)
 		local m = Kit.model("Chair", parent)
 		color = color or C.WoodDark
 		local base = if toppled then cf * CFrame.new(0, 0.9, 0) * CFrame.Angles(math.rad(-90), 0, math.rad(20)) * CFrame.new(0, -0.9, 0) else cf
+		Kit.ownerPivot(m, "prop_furniture_chair", base)
 		Kit.part(m, "Seat", Vector3.new(1.8, 0.25, 1.8), base * CFrame.new(0, 1.9, 0), color, M.Wood)
 		Kit.part(m, "Back", Vector3.new(1.8, 2.0, 0.22), base * CFrame.new(0, 3.0, 0.8), color, M.Wood)
 		for sx = -1, 1, 2 do
@@ -583,7 +616,7 @@ return function(R)
 
 	function P.bed(parent, cf, w, color)
 		local m = Kit.model("Bed", parent)
-		m:SetAttribute("AssetKey", "prop_furniture_bed")
+		Kit.ownerPivot(m, "prop_furniture_bed", cf)
 		w = w or 5
 		Kit.part(m, "Frame", Vector3.new(w + 0.4, 1.0, 8), cf * CFrame.new(0, 0.6, 0), C.WoodDark, M.Wood)
 		Kit.part(m, "Mattress", Vector3.new(w, 0.8, 7.6), cf * CFrame.new(0, 1.5, 0), C.White:Lerp(C.Plastic, 0.4), M.Fabric)
@@ -593,16 +626,23 @@ return function(R)
 		return m
 	end
 
-	function P.shelf(parent, cf, w, h, d, levels, color, material)
+	-- decorPool (0.7.4a, optional): fill each level with decorative owner models from that pool
+	function P.shelf(parent, cf, w, h, d, levels, color, material, decorPool: string?)
 		local m = Kit.model("ShelfUnit", parent)
 		color = color or C.Metal
 		material = material or M.Metal
 		for s = -1, 1, 2 do
 			Kit.part(m, "Upright", Vector3.new(0.25, h, d), cf * CFrame.new(s * (w / 2 - 0.125), h / 2, 0), color:Lerp(C.Black, 0.2), material)
 		end
+		local step = (h - 0.6) / math.max(1, levels - 1)
 		for i = 0, levels - 1 do
-			local y = 0.4 + i * (h - 0.6) / math.max(1, levels - 1)
+			local y = 0.4 + i * step
 			Kit.part(m, "Board" .. i, Vector3.new(w, 0.18, d), cf * CFrame.new(0, y, 0), color, material)
+			if decorPool then
+				local clearance = if i < levels - 1 then step - 0.18 else math.max(0.6, h - y - 0.09)
+				Kit.decorVolume(m, "DecorVolume" .. i, cf * CFrame.new(0, y + 0.09 + clearance / 2, -0.05),
+					Vector3.new(w - 0.5, clearance, d - 0.2), decorPool, "-Z", clearance - 0.05)
+			end
 		end
 		Kit.part(m, "BackPanel", Vector3.new(w, h, 0.1), cf * CFrame.new(0, h / 2, d / 2 - 0.05), color:Lerp(C.Black, 0.3), material, { CanCollide = false })
 		return m
@@ -628,7 +668,7 @@ return function(R)
 
 	function P.counter(parent, cf, len, color, topColor)
 		local m = Kit.model("Counter", parent)
-		m:SetAttribute("AssetKey", "prop_furniture_kitchen_counter")
+		Kit.ownerPivot(m, "prop_furniture_kitchen_counter", cf, len)
 		Kit.part(m, "Cabinets", Vector3.new(len, 3.0, 2.2), cf * CFrame.new(0, 1.5, 0), color or C.WoodLight, M.Wood)
 		Kit.part(m, "Top", Vector3.new(len + 0.2, 0.25, 2.5), cf * CFrame.new(0, 3.1, -0.1), topColor or C.Tile, M.CeramicTiles)
 		local doors = math.max(1, math.floor(len / 2))
@@ -642,6 +682,7 @@ return function(R)
 
 	function P.crt(parent, cf)
 		local m = Kit.model("CRT_TV", parent)
+		Kit.ownerPivot(m, "prop_electronics_crt_tv", cf)
 		Kit.part(m, "Body", Vector3.new(2.6, 2.2, 2.2), cf * CFrame.new(0, 1.1, 0), rgb(54, 52, 50), M.Plastic)
 		Kit.part(m, "Screen", Vector3.new(2.0, 1.6, 0.1), cf * CFrame.new(0, 1.2, -1.11), rgb(36, 44, 42), M.Glass, { CanCollide = false })
 		return m

@@ -172,11 +172,36 @@ function U.stamp(p, id, x, y, color, scale)
 	end
 	return f
 end
+-- 0.7.4a: the owner's 3D model in a ViewportFrame; nil (keep the stamp) until the model is imported
+local ownerModels = nil
+function U.ownerPreview(itemId, size)
+	if ownerModels == nil then
+		local ok, mod = pcall(function()
+			local shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+			local config = require(shared:WaitForChild("Config"))
+			if not (config.Assets and config.Assets.InventoryPreviews) then
+				return false
+			end
+			return require(shared:WaitForChild("Assets"):WaitForChild("OwnerModels"))
+		end)
+		ownerModels = ok and mod or false
+	end
+	if not ownerModels then
+		return nil
+	end
+	return ownerModels.CreateViewport(itemId, size)
+end
 function U.slot(p, e, x, y, w, selected, fn, arrived)
 	local b = U.button(p, "", x, y, w, 96, fn)
 	b.Name = e.ItemId
 	local tint = e.Category == "Water" and U.water or e.Category == "Food" and U.olive or U.amber
-	U.stamp(b, e.ItemId, w / 2 - 19, 8, tint, 1.2)
+	local preview = U.ownerPreview(e.ItemId, 44)
+	if preview then
+		preview.Position = px(w / 2 - 22, 4)
+		preview.Parent = b
+	else
+		U.stamp(b, e.ItemId, w / 2 - 19, 8, tint, 1.2)
+	end
 	U.label(b, "×" .. e.Quantity, w - 32, 2, 30, 20, 15, U.paper, U.bold, center)
 	local t = U.label(b, e.DisplayName, 3, 49, w - 6, 40, 14, U.paper, U.bold, center)
 	t.TextWrapped = true

@@ -1484,7 +1484,7 @@ runTest("0.7.3.1 final: disconnected Home survivors can be fed but cannot work, 
 end)
 
 runTest("0.7.3.1 final: door reinforcement only on physical doors; voluntary labor still works; version", function()
-	assertEq(Config.Version, "0.7.3.1", "Config.Version updated")
+	assertEq(Config.Version, "0.7.4a", "Config.Version updated")
 	assertEq(ShelterLogic.IsPhysicalDoor(Config, "front_door"), true, "front door is physical")
 	assertEq(ShelterLogic.IsPhysicalDoor(Config, "pantry_door"), false, "pantry door has no rig")
 
@@ -1605,6 +1605,148 @@ runTest("0.7.3.1 labor: invalid crew selections are refused, never substituted",
 	assertEq(bad, nil, "malformed selection refused")
 	local own = SurvivorRegistry.ValidateLaborContributors(reg, 202, false, { p2.SurvivorId })
 	assertEq(own and own[1], p2.SurvivorId, "a non-host may still volunteer their own labor")
+end)
+
+-- 16. 0.7.4a Owner asset infrastructure (registry, shelf layout, map markers, input guards)
+local OwnerManifest = require("../src/shared/Assets/OwnerAssetManifest")
+local AssetRegistry = require("../src/shared/Assets/AssetRegistry")
+local AssetFit = require("../src/shared/Assets/AssetFit")
+
+runTest("0.7.4a registry: all 55 owner models registered once, mappings point at real items", function()
+	assertEq(#OwnerManifest, 55, "manifest lists the 55 FBX of batches A01-A06")
+	local batches = {}
+	for _, a in ipairs(OwnerManifest) do
+		assertTrue(AssetRegistry.Get(a.Name) ~= nil, "registered: " .. a.Name)
+		assertTrue(fs.isFile(a.Source), "source FBX kept in the repository: " .. a.Source)
+		assertTrue(a.SizeM.X > 0 and a.SizeM.Y > 0 and a.SizeM.Z > 0, "measured size: " .. a.Name)
+		batches[a.Batch] = (batches[a.Batch] or 0) + 1
+	end
+	for _, b in ipairs({ "A01", "A02", "A03", "A04", "A05", "A06" }) do
+		assertTrue((batches[b] or 0) > 0, "batch present " .. b)
+	end
+	local mappedItems = 0
+	for _, a in ipairs(OwnerManifest) do
+		local e = AssetRegistry.Get(a.Name)
+		for _, itemId in ipairs(e.ItemIds or {}) do
+			local def = ItemCatalog.Get(itemId)
+			assertTrue(def ~= nil, "registry item exists in ItemCatalog: " .. itemId)
+			assertEq(AssetRegistry.ForItem(itemId), e, "ForItem round trip " .. itemId)
+			mappedItems += 1
+		end
+		for _, key in ipairs(e.AssetKeys or {}) do
+			assertEq(AssetRegistry.ForAssetKey(key), e, "ForAssetKey round trip " .. key)
+		end
+		if e.Kind == "Collectible" then
+			assertTrue(e.ItemIds ~= nil and #e.ItemIds > 0, "collectible has an item: " .. a.Name)
+		else
+			assertTrue(e.ItemIds == nil or #e.ItemIds == 0, "decor/furniture never maps to a collectible item: " .. a.Name)
+		end
+	end
+	assertEq(mappedItems, 13, "13 collectible items get an owner model")
+	-- every pickup AssetKey of a mapped item matches the catalog's own AssetKey
+	for _, a in ipairs(OwnerManifest) do
+		local e = AssetRegistry.Get(a.Name)
+		for _, itemId in ipairs(e.ItemIds or {}) do
+			local def = ItemCatalog.Get(itemId)
+			assertEq(AssetRegistry.ForAssetKey(def.AssetKey), e, "catalog AssetKey resolves to the same model " .. itemId)
+		end
+	end
+	for _, pool in ipairs(AssetRegistry.PoolNames()) do
+		assertTrue(#AssetRegistry.Pool(pool) > 0, "pool not empty " .. pool)
+	end
+end)
+
+runTest("0.7.4a shelf layout: deterministic, inside the shelf, under the clearance, capped", function()
+	local models = {}
+	for _, name in ipairs(AssetRegistry.Pool("canned")) do
+		local w, h, d = AssetRegistry.SizeStuds(name, Config.Assets)
+		table.insert(models, { Name = name, W = w, D = d, H = h })
+	end
+	local opts = { Length = 9.5, Depth = 1.6, Clearance = 1.6, Models = models, Seed = AssetFit.Seed("Workspace.AuthoredMap.Gondola"), Gap = 0.06, MaxRows = 2 }
+	local a = AssetFit.PlanShelf(opts)
+	local b = AssetFit.PlanShelf(opts)
+	assertTrue(#a > 4, "a shelf gets several facings")
+	assertEq(#a, #b, "same seed, same layout")
+	for i, p in ipairs(a) do
+		assertEq(p.Name, b[i].Name, "same product at " .. i)
+		assertEq(p.Along, b[i].Along, "same position at " .. i)
+		assertTrue(p.Along - p.W / 2 >= -1e-6 and p.Along + p.W / 2 <= opts.Length + 1e-6, "inside the run")
+		assertTrue(p.Across - p.D / 2 >= -1e-6 and p.Across + p.D / 2 <= opts.Depth + 1e-6, "inside the depth")
+		assertTrue(p.H <= opts.Clearance, "under the next shelf")
+	end
+	opts.MaxItems = 3
+	assertEq(#AssetFit.PlanShelf(opts), 3, "budget respected")
+	opts.MaxItems = nil
+	opts.Clearance = 0.1
+	assertEq(#AssetFit.PlanShelf(opts), 0, "nothing fits under a too-low shelf")
+	assertEq(AssetFit.TileCount(10, 3), 3, "tiles a counter run")
+	assertEq(AssetFit.TileCount(1, 3), 1, "at least one cabinet")
+end)
+
+runTest("0.7.4a map: owner pivots and shelf decor volumes are authored, decor is never loot", function()
+	local roblox = require("@lune/roblox")
+	local MapKit = require("../src/server/Map/MapKit")
+	local ShelterMap = require("../src/server/Map/ShelterMap")
+	local SupermarketMap = require("../src/server/Map/SupermarketMap")
+	local AssembleMap = require("../src/server/Map/AssembleMap")
+	local Kit = MapKit({ Instance = roblox.Instance, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, Enum = roblox.Enum, UDim2 = roblox.UDim2, Font = roblox.Font })
+	local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
+	local pivots, volumes, keys = 0, 0, {}
+	local poolsUsed = {}
+	for _, d in map:GetDescendants() do
+		if d:GetAttribute("OwnerPivot") ~= nil then
+			pivots += 1
+			local key = d:GetAttribute("AssetKey")
+			assertTrue(AssetRegistry.ForAssetKey(key) ~= nil, "owner pivot key is registered: " .. tostring(key))
+			keys[key] = true
+		end
+		local pool = d:GetAttribute("DecorPool")
+		if pool ~= nil then
+			volumes += 1
+			poolsUsed[pool] = true
+			assertTrue(#AssetRegistry.Pool(pool) > 0, "decor pool exists: " .. tostring(pool))
+			assertEq(d:GetAttribute("ItemId"), nil, "decor volume carries no item")
+			assertEq(d:FindFirstChildWhichIsA("ProximityPrompt"), nil, "decor volume has no prompt")
+			assertTrue(d:GetAttribute("DecorClearance") > 0, "decor clearance set")
+		end
+	end
+	assertTrue(pivots >= 20, "furniture, electronics and spots marked (" .. pivots .. ")")
+	assertTrue(volumes >= 100, "supermarket and shelter shelves marked (" .. volumes .. ")")
+	for _, pool in ipairs({ "canned", "soup_dry", "snacks", "beverages", "water", "household", "checkout", "bakery", "pharmacy", "hardware" }) do
+		assertTrue(poolsUsed[pool] == true, "supermarket pool used: " .. pool)
+	end
+	for _, key in ipairs({ "prop_shelter_refrigerator", "prop_furniture_couch", "prop_electronics_crt_tv", "prop_electronics_security_camera" }) do
+		assertTrue(keys[key] == true, "pivot present for " .. key)
+	end
+	-- loot slots unchanged: same count and same items as before 0.7.4a (decor adds none)
+	local lootCount = 0
+	for _, d in map:GetDescendants() do
+		if d.Parent and d.Parent.Name == "LootSlots" then
+			lootCount += 1
+			assertTrue(d:GetAttribute("FacingYaw") ~= nil, "loot slot has a facing for the owner model")
+		end
+	end
+	assertEq(lootCount, 24, "Day Zero supermarket keeps 24 loot slots")
+end)
+
+runTest("0.7.4a input guard: owner models and asset code add no native input path", function()
+	local files = {
+		"src/shared/Assets/OwnerModels.luau",
+		"src/shared/Assets/OwnerPropMotion.luau",
+		"src/server/OwnerAssetDresser.luau",
+		"src/client/OwnerAssets.client.luau",
+	}
+	for _, path in ipairs(files) do
+		local src = fs.readFile(path)
+		for _, banned in ipairs({ "Instance.new(\"ProximityPrompt\")", "Instance.new(\"ClickDetector\")", "Instance.new(\"DragDetector\")", ".Triggered", "MouseButton1", "MouseClick" }) do
+			assertTrue(string.find(src, banned, 1, true) == nil, path .. " must not use " .. banned)
+		end
+	end
+	local models = fs.readFile("src/shared/Assets/OwnerModels.luau")
+	assertTrue(string.find(models, "\"ProximityPrompt\", \"ClickDetector\", \"DragDetector\"", 1, true) ~= nil, "clones strip prompts, click and drag detectors")
+	-- the owner's sample scripts still create native prompts: they must never be synced as game code
+	local project = fs.readFile("default.project.json")
+	assertTrue(string.find(project, "assets/source", 1, true) == nil, "owner source pack is not synced into the game")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

@@ -67,6 +67,9 @@ local ContainerOpenedRemote = getOrCreateRemote("ContainerOpened")
 
 -- Authoritative State (Single Source of Truth)
 local world = WorldBuilder.BuildAll()
+-- 0.7.4a: read-only scan for scripts, ClickDetectors and native prompts outside the repository's
+-- input path (owner report: mouse buttons collect items). Prints to Output, changes nothing.
+require(script.Parent:WaitForChild("InteractionDiagnostics")).Run(Config.Version)
 local matchState = MatchStateLogic.New(Config, Config.DefaultDevFastMode)
 local inventoryState = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
 local shelterState = ShelterLogic.New(Config)

@@ -1,0 +1,32 @@
+Survival Horror Assets - pacote para Roblox (55 props, 6 lotes)
+
+IMPORTAR (Roblox Studio > 3D Importer / Import 3D)
+- Selecione os .fbx (pode varios de uma vez).
+- Scale Unit: Meters (os modelos estao em escala real, em metros).
+- Anchored: ligado.   Merge Meshes: DESLIGADO (senao as portas param de abrir).
+- Cada asset vem com uma unica textura (atlas) com cores e etiquetas.
+- Coloque todos os modelos numa pasta workspace.Props.
+
+ANIMACOES (pasta Scripts)
+- PropHinges.lua e AnalogProps.lua -> ModuleScripts em ReplicatedStorage.
+- Script em ServerScriptService:
+    local RS = game.ReplicatedStorage
+    local PropHinges = require(RS.PropHinges)
+    local AnalogProps = require(RS.AnalogProps)
+    for _, prop in ipairs(workspace.Props:GetChildren()) do
+        PropHinges.setup(prop)
+        if prop.Name:find("VHSPlayer") then AnalogProps.vcr(prop) end
+    end
+- LocalScript em StarterPlayerScripts (relogio):
+    local AnalogProps = require(game.ReplicatedStorage.AnalogProps)
+    for _, prop in ipairs(workspace.Props:GetChildren()) do
+        if prop.Name:find("WallClock") then AnalogProps.clock(prop) end
+    end
+
+MARCADORES MAGENTA
+- Pecas pequenas magenta (_Hinge, _HingeDir, _Pivot, _Mark12, _Press, _Eject...)
+  guardam dobradicas e eixos. Os scripts escondem. Se nao usar script num asset, pode apagar.
+
+OBSERVACOES
+- Saco do pao (A01_07): a transparencia vem no alfa da textura.
+- Corda (A03_10): textura listrada repetida, material unico.

@@ -13,7 +13,7 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 
 | System | Read first |
 |---|---|
-| World interaction, input, prompts | [[incidents/INC-2026-12-15-09-mouse-world-interaction]], [[lessons/L-003-validate-every-entry-point]] |
+| World interaction, input, prompts | [[incidents/INC-2026-12-15-09-mouse-world-interaction]], [[incidents/INC-2026-12-16-13-mouse-collects-pickups]], [[lessons/L-003-validate-every-entry-point]] |
 | Windows, doors, locks, barricades | [[incidents/INC-2026-12-15-10-window-state-machine]], [[incidents/INC-2026-12-15-06-lock-lifecycle]], [[lessons/L-001-one-source-of-truth]], [[decisions/D-002-windows-and-barricades]], [[audit-log/2026-12-15-door-window-registration]] |
 | Base storage, production, trade, construction | [[incidents/INC-2026-12-15-01-base-storage-remote-access]], [[incidents/INC-2026-12-15-08-obsolete-containers]] |
 | Expeditions and dawn | [[incidents/INC-2026-12-15-02-expedition-remote-travel]], [[incidents/INC-2026-12-15-04-dawn-overdue-scope]], [[decisions/D-001-physical-expeditions]] |
@@ -21,7 +21,7 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 | Labor, NPCs, host powers | [[incidents/INC-2026-12-15-07-labor-permissions]] |
 | Economy and simulator | [[incidents/INC-2026-12-15-03-economy-simulator]], [[lessons/L-002-fail-loudly]] |
 | Rations, composition, barter | [[incidents/INC-2026-12-15-11-minor-server-issues]] |
-| Visuals, props, map art, assets | [[incidents/INC-2026-12-15-12-owner-assets-not-integrated]], [[lessons/L-005-use-supplied-assets-first]] |
+| Visuals, props, map art, assets | [[incidents/INC-2026-12-15-12-owner-assets-not-integrated]], [[lessons/L-005-use-supplied-assets-first]], [[audit-log/2026-12-16-0.7.4a-asset-infrastructure]], [ASSET_IMPORT](../ASSET_IMPORT.md) |
 | Joining, reconnecting, composition | [[decisions/D-003-pending-owner-decisions]] (decisions 4 and 6), [[audit-log/2026-12-16-0.7.3.1-final-corrections]] |
 | Any report of a fix | [[lessons/L-004-claims-need-evidence]] |
 
@@ -36,6 +36,7 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 - **fixed-verified**: an automated test reproduces the defect and passes after the fix.
 - **fixed-verified-live**: the behaviour was exercised in a live Studio playtest (single or multi-client) and passed; see the incident's Live Studio paragraph.
 - **fixed-awaiting-studio**: code changed and logic tested, but the behaviour needs a live Studio or multi-client check.
+- **in-progress**: partly done; the incident says what is left.
 - **open**: confirmed, not fixed. **suspected**: not confirmed.
 
 Project docs: [STATUS](../STATUS.md) · [PLAYTEST_FEEDBACK](../PLAYTEST_FEEDBACK.md) · [ECONOMY](../ECONOMY.md) · [GAME_DESIGN](../GAME_DESIGN.md) · skills in `.agents/skills/`.

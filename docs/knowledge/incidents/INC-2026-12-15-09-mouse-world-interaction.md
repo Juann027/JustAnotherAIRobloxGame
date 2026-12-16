@@ -25,6 +25,8 @@ tags: [incident]
 
 **Live Studio (2026-12-15, build 5f8fff6).** Keyboard and mouse only. Left and right clicks, plus 1.2 to 1.5 s holds, on a focused window, the front door and base storage changed nothing and produced no notification. E opened the door, storage and window; the golden outline appeared on the window, door, storage and gate. Through the floor (ground floor under the bedroom window) and through a wall (outside the front wall, aiming at storage): no focus, and a forged RequestWorldInteraction was refused ("You can't reach that from here."). Not verified: gamepad X/Y and touch buttons. Clicks are inert now; whether native activation was the original cause is still unconfirmed. See [[audit-log/2026-12-15-0.7.3.1-live-studio]].
 
+**Follow-up (2026-12-16).** The owner reports that both mouse buttons still collect items; pickups were not in the live pass. Tracked in [[incidents/INC-2026-12-16-13-mouse-collects-pickups]] with start-up diagnostics added in 0.7.4a.
+
 **Prevention rule.** World actions enter only through a validated server request, never through native prompt events.
 
 **Related.** [[lessons/L-003-validate-every-entry-point]], [[lessons/L-004-claims-need-evidence]]

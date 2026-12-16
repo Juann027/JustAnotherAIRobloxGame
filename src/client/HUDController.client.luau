@@ -314,6 +314,11 @@ local function setFocus(root: Instance?)
 		then
 			adornee = root.Parent
 		end
+		-- 0.7.4a: an invisible proxy carrying the owner's model highlights the model itself
+		local ownerVisual = root:FindFirstChild("OwnerVisual")
+		if ownerVisual and ownerVisual:IsA("Model") then
+			adornee = ownerVisual
+		end
 		activePromptHighlight.Adornee = adornee
 		activePromptHighlight.Enabled = true
 		fadeHighlight(true)
@@ -334,6 +339,11 @@ ProximityPromptService.PromptShown:Connect(function(prompt: ProximityPrompt, _in
 end)
 ProximityPromptService.PromptHidden:Connect(function(prompt: ProximityPrompt)
 	shownPrompts[prompt] = nil
+end)
+-- 0.7.4a diagnostics (INC-2026-12-16-13): a native prompt trigger should never happen, because every
+-- game prompt is Custom, keyless and not clickable. If one does, say which prompt and which input did it.
+ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt)
+	warn(string.format("[InteractionDiagnostics] client saw a native prompt trigger: %s (last input %s)", prompt:GetFullName(), UserInputService:GetLastInputType().Name))
 end)
 
 local focusAccumulator = 0

@@ -1,6 +1,20 @@
 # Status and handoff
 
-## Current milestone — 0.7.3.1 Technical Stabilization
+## Current milestone — 0.7.4a Owner Asset Infrastructure
+
+Branch `phase/0.7.4a-asset-infrastructure`, stacked on PR #11 (`fix/0.7.3.1-technical-stabilization`, `88aa305`). Visual integration only: no economy change, no new mechanic, no merge, no publish. Log: [audit-log/2026-12-16-0.7.4a-asset-infrastructure](knowledge/audit-log/2026-12-16-0.7.4a-asset-infrastructure.md).
+
+**Done (cloud).** The owner's 55 FBX (A01–A06) are in `assets/source/owner/`, measured into a manifest, registered and wired: 13 collectible items (pickups, drops, expedition loot, inventory previews), supermarket shelf decor in every gondola, checkout, bakery, pharmacy and hardware run, shelter furniture, appliances and electronics, hinge and clock motion without native prompts. Status per model: [OWNER_ASSET_STATUS](assets/OWNER_ASSET_STATUS.md) — 55 prepared, 0 imported, 0 integrated.
+
+**Blocked in the cloud.** MeshParts need uploaded asset ids (Studio import or the owner's Open Cloud key). Until the import, the game looks exactly like 0.7.3.1. Steps: [ASSET_IMPORT](ASSET_IMPORT.md#handoff-studio-import-claude-code-with-studio).
+
+**Mouse report.** Static analysis finds no repository path that lets a mouse collect; start-up diagnostics added; not verified live ([INC-13](knowledge/incidents/INC-2026-12-16-13-mouse-collects-pickups.md)).
+
+**Evidence.** Lune 49/49; luau-compile 0 failures; `rojo build` ok; map rebuilt with additions only (72 invisible marker parts, bookshelf regrouped); economy simulator output identical. Nothing visual is verified.
+
+**Next step.** Claude Code with Studio: import the 55 FBX, stage, save, `lune run tools/assets/split_owner_assets.luau`, sync, play-check the list in ASSET_IMPORT step 6, read the `[InteractionDiagnostics]` lines, commit the `.rbxm` files.
+
+## Previous milestone — 0.7.3.1 Technical Stabilization
 
 Branch `fix/0.7.3.1-technical-stabilization`, stacked on PR #10 (`phase/0.7.3-ui-experience`, `496d05c`). Owner-authorized fixes only. No 0.7.4 work, no new gameplay systems, no merge, no publish. Incidents, lessons and decisions: [docs/knowledge/HOME.md](knowledge/HOME.md).
 

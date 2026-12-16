@@ -72,11 +72,23 @@ return function(Kit, parent)
 		{ "chocolate_bar", V(-44, 3.5, 57), "Checkout" },
 		{ "water_bottle", V(44, 3.5, 57), "Checkout" },
 	}
+	-- 0.7.4a: items on a gondola shelf face the aisle they sit on (owner models have a front)
+	local GONDOLA_X = { -52, -40, -28, -16, 16, 28, 40, 52 }
+	local GZ0, GZ1 = -40, 20
+	local function facingYaw(pos)
+		for _, gx in ipairs(GONDOLA_X) do
+			if math.abs(pos.X - gx) <= 2.2 and pos.Z >= GZ0 and pos.Z <= GZ1 then
+				return if pos.X > gx then -90 else 90
+			end
+		end
+		return 0
+	end
 	for i, entry in ipairs(LOOT) do
 		Kit.anchor(lootF, string.format("LootSlot_%02d", i), CFrame.new(entry[2]), {
 			ItemId = entry[1],
 			Department = entry[3],
 			SlotIndex = i,
+			FacingYaw = facingYaw(entry[2]),
 		}, V(0.6, 0.1, 0.6))
 	end
 	local function lootNear(x, z, rx, rz)
@@ -168,6 +180,7 @@ return function(Kit, parent)
 		Kit.box(lane, "LaneLightPole", V(lx + 1.1, 3.4, 61.4), V(lx + 1.4, 9.5, 61.7), C.MetalDark, M.Metal)
 		Kit.sign(lane, "LaneNumber", V(1.6, 1.4, 0.2), CFrame.new(lx + 1.25, 10, 61.55), tostring(math.floor((lx + 76) / 16)), rgb(40, 60, 90), C.White, { ppu = 40 })
 		Kit.box(lane, "ImpulseRack", V(lx + 1.6, FY, 52), V(lx + 2.6, 5, 58), C.Metal, M.Metal)
+		Kit.decorVolume(lane, "ImpulseDecor", CFrame.new(lx + 2.1, 5.5, 55), V(1, 1, 5.6), "checkout", "-X", 0.95)
 		if not lootNear(lx, 57, 3, 2) then
 			Kit.part(lane, "SpilledBags", V(2, 0.3, 3), CFrame.new(lx - 3, FY + 0.15, 56), C.White:Lerp(C.Plastic, 0.4), M.Plastic, { CanCollide = false, CastShadow = false })
 		end
@@ -201,9 +214,12 @@ return function(Kit, parent)
 	------------------------------------------------------------------------------------------
 	-- GONDOLA AISLES (A1-A6) with product facings; gaps are left where loot rests
 	------------------------------------------------------------------------------------------
-	local GONDOLA_X = { -52, -40, -28, -16, 16, 28, 40, 52 }
-	local GZ0, GZ1 = -40, 20
 	local SHELF_Y = { 2.8, 4.6, 6.4 }
+	-- 0.7.4a: the shelf pool each gondola face shows (by the aisle it faces), for owner-model dressing
+	local AISLE_POOL = { [-46] = "canned", [-34] = "soup_dry", [-22] = "snacks", [22] = "beverages", [34] = "water", [46] = "household" }
+	local function poolFor(gx, side)
+		return AISLE_POOL[gx + side * 6] or AISLE_POOL[gx - side * 6]
+	end
 	local DEPT = {
 		[-52] = { rgb(150, 92, 70), rgb(176, 150, 96), rgb(120, 116, 80) }, -- canned
 		[-40] = { rgb(160, 110, 84), rgb(130, 140, 96), rgb(170, 160, 120) },
@@ -239,6 +255,11 @@ return function(Kit, parent)
 						local col = palette[((li + math.floor(z)) % #palette) + 1]
 						Kit.box(g, "Products", V(gx + side * 0.3, sy + 0.075, z), V(gx + side * (0.6 + 1.0 + rnd() * 0.3), sy + 0.075 + h, zEnd), col, M.SmoothPlastic, {
 							CastShadow = false,
+							Attributes = {
+								DecorPool = poolFor(gx, side),
+								DecorFront = if side > 0 then "+X" else "-X",
+								DecorClearance = if li < #SHELF_Y then SHELF_Y[li + 1] - sy - 0.2 else 1.9,
+							},
 						})
 					end
 					z = zEnd + 0.3
@@ -289,6 +310,7 @@ return function(Kit, parent)
 		P.shelf(fix, CFrame.new(-93.5, FY, -44 + i * 9) * CFrame.Angles(0, rad(-90), 0), 8, 7, 2, 4, C.WoodLight, M.Wood)
 	end
 	Kit.box(fix, "BakeryCase", V(-84, FY, -46), V(-70, 4.2, -42), C.Glass, M.Glass, { Transparency = 0.3 })
+	Kit.decorVolume(fix, "BakeryDecor", CFrame.new(-77, 4.85, -44), V(13.4, 1.3, 3.4), "bakery", "+Z", 1.25)
 	Kit.sign(fix, "BakerySign", V(10, 2.2, 0.3), CFrame.new(-80, 12.5, -16) * CFrame.Angles(0, rad(180), 0), "BAKERY", rgb(110, 76, 50), rgb(230, 226, 210), { ppu = 24 })
 
 	------------------------------------------------------------------------------------------
@@ -296,15 +318,19 @@ return function(Kit, parent)
 	------------------------------------------------------------------------------------------
 	Kit.box(fix, "PharmacyCounter", V(64, FY, 22.8), V(84, 3.9, 25.6), C.White:Lerp(C.Plastic, 0.3), M.Plastic)
 	for i = 0, 2 do
-		P.shelf(fix, CFrame.new(68 + i * 8, FY, 43.5), 7.5, 8, 1.8, 5, C.White:Lerp(C.Metal, 0.3))
+		P.shelf(fix, CFrame.new(68 + i * 8, FY, 43.5), 7.5, 8, 1.8, 5, C.White:Lerp(C.Metal, 0.3), nil, "pharmacy")
 	end
 	Kit.sign(fix, "PharmacySign", V(12, 2.2, 0.3), CFrame.new(74, 12.5, 22.6) * CFrame.Angles(0, rad(180), 0), "PHARMACY", rgb(52, 92, 84), rgb(230, 226, 210), { ppu = 24 })
 	Kit.part(fix, "PharmacyShutterHalf", V(20, 4, 0.2), CFrame.new(74, 10, 23.2), C.Metal, M.CorrodedMetal)
 	-- hardware
 	for i = 0, 4 do
-		P.shelf(fix, CFrame.new(93.4, FY, -44 + i * 9) * CFrame.Angles(0, rad(90), 0), 8, 8, 2, 5, C.Metal)
+		P.shelf(fix, CFrame.new(93.4, FY, -44 + i * 9) * CFrame.Angles(0, rad(90), 0), 8, 8, 2, 5, C.Metal, nil, "hardware")
 	end
 	Kit.box(fix, "HardwareTable", V(68, FY, -13), V(80, 3.4, -7), C.WoodDark, M.WoodPlanks)
+	-- 0.7.4a: wall electronics (owner models A06_07 / A06_08; empty until imported)
+	Kit.ownerSpot(fix, "SecurityCameraSpot_W", CFrame.new(-60, CEIL - 2.6, BACK_WALL_Z + 0.9) * CFrame.Angles(0, rad(180), 0), "prop_electronics_security_camera")
+	Kit.ownerSpot(fix, "SecurityCameraSpot_E", CFrame.new(60, CEIL - 2.6, BACK_WALL_Z + 0.9) * CFrame.Angles(0, rad(180), 0), "prop_electronics_security_camera")
+	Kit.ownerSpot(fix, "EmergencySpeakerSpot_W", CFrame.new(X0 + 0.9, CEIL - 4, -10) * CFrame.Angles(0, rad(-90), 0), "prop_electronics_emergency_speaker")
 	Kit.box(fix, "Pegboard", V(68, 3.4, -13.2), V(80, 8, -12.9), C.Cardboard, M.Cardboard)
 	Kit.sign(fix, "HardwareSign", V(16, 2.4, 0.3), CFrame.new(76, 12.5, 2) * CFrame.Angles(0, rad(180), 0), "HARDWARE & GARDEN", rgb(120, 92, 42), rgb(230, 226, 210), { ppu = 24 })
 	for i, p in ipairs({ { 84, -30 }, { 76, -38 }, { 84, -44 } }) do
