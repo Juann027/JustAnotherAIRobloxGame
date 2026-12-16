@@ -5,7 +5,7 @@ The simulator reads the game itself through `simulations/export_economy_data.lua
 
 > **Correction.** The tables that stood here until 0.7.3 were produced by a script that parsed `WorldBuilder.luau` with regular expressions. After 0.7.2 moved the supermarket loot into `SupermarketMap.luau`, that script read **0 Day-0 loot** without failing, and the old conclusions (7F/7W supermarket, 10 shelter containers with 112 slots, "Solo starvation spiral", "4 humans in unavoidable deficit") no longer described the game. They are removed. See [INC-2026-12-15-03](knowledge/incidents/INC-2026-12-15-03-economy-simulator.md).
 
-## Data read from the game (Config.Version still says 0.7.1)
+## Data read from the game
 
 | Source | Items | Food / Water portions |
 |---|---|---|
@@ -36,6 +36,5 @@ What this means for design: the finite supply (40F/40W) covers 4 survivors for 7
 1. The 3-day mode puts no food pressure on any group size. If pressure is intended, reduce Day-0 portions or scale them with player count.
 2. Solo Day 0 is a trap when materials are taken first (one backpack cannot hold both). A short in-game hint, or a slightly larger solo backpack, would avoid a silent loss.
 3. Groups of 1–3 finish 7 days with large surpluses under almost every strategy. Production and recruitment are optional rather than needed; consider lowering the suburb or NPC pool for small groups.
-4. `Config.Version` still reads `0.7.1`.
 
-Provisional until playtested: all values above are model results, not live play.
+Not applied (owner, 2026-12-16): economy values stay as they are. Provisional until playtested: all values above are model results, not live play.
