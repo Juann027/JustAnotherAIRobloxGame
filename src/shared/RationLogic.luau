@@ -73,9 +73,12 @@ function RationLogic.Reset(session: RationSession)
 	session.LastResolvedDay = 0
 end
 
--- Explicit, consistent eligibility policy:
--- Living, connected (IsPresent), Home-team survivors are eligible for shelter rations.
--- Dead, disconnected, or away-on-expedition survivors are ineligible and receive 0 from shelter stock.
+-- Explicit, consistent eligibility policy (owner decision, 0.7.3.1):
+-- Living Home-team survivors are eligible for shelter rations, including humans who are
+-- temporarily disconnected (the host may still feed them). Dead or away-on-expedition survivors
+-- are ineligible and receive 0 from shelter stock. A disconnected survivor still cannot spend
+-- Energy or perform tasks (SurvivorRegistry.CanSpendEnergy requires IsPresent), and survival
+-- consequences keep applying at dusk whether or not they are connected.
 function RationLogic.GetEligibility(rec: any): (boolean, string)
 	if not rec then
 		return false, "Unknown"
@@ -83,11 +86,11 @@ function RationLogic.GetEligibility(rec: any): (boolean, string)
 	if not rec.Survival or not rec.Survival.IsAlive then
 		return false, "Dead"
 	end
-	if not rec.IsPresent then
-		return false, "Disconnected"
-	end
 	if rec.Team ~= "Home" then
 		return false, "On Expedition"
+	end
+	if not rec.IsPresent then
+		return true, "Eligible (offline)"
 	end
 	return true, "Eligible"
 end

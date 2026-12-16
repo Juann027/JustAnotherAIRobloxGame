@@ -16,4 +16,5 @@ tags: [incident]
 | S4 Composition exploit through the same count | Same fix as S3 | — |
 | S5 Unauthorized NPC labor | See [[incidents/INC-2026-12-15-07-labor-permissions]] | — |
 
-Unchanged on purpose (owner): rations for disconnected survivors.
+| Late joiners after Day 0 became fresh, healthy survivors with full Energy (`EnsureHumanSurvivor`, `onPlayerAdded`) | fixed-verified in logic: after the composition lock a new arrival gets no survivor record and observes; participants reconnect with their saved state | Lune test; join/rejoin needs Studio |
+| Disconnected Home survivors could not be fed by the host | Changed by owner decision D-003 item 6: eligible for rations, still unable to work; dusk consequences still apply | Lune test |

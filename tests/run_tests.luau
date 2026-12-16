@@ -1114,9 +1114,10 @@ runTest("0.7.1 Dawn Rationing authority, duplicate/insufficient/reserved guards,
 	local insuffConf = RationLogic.ConfirmDistribution(ration, "101", false, SurvivorRegistry, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
 	assertEq(insuffConf.Success, false, "insufficient/reserved food rejected atomically")
 
-	-- Mark Guest disconnected -> ineligible for shelter rations
+	-- 0.7.3.1 owner decision: a disconnected Home survivor can still be fed by the host
 	SurvivorRegistry.MarkHumanDisconnected(reg, 202)
-	assertEq(RationLogic.UpdateDraft(ration, "101", h2.SurvivorId, "Food", true, ShelterLogic, sh, reg), false, "disconnected survivor ineligible")
+	assertEq((RationLogic.UpdateDraft(ration, "101", h2.SurvivorId, "Food", true, ShelterLogic, sh, reg)), true, "disconnected Home survivor stays eligible")
+	RationLogic.UpdateDraft(ration, "101", h2.SurvivorId, "Food", false, ShelterLogic, sh, reg)
 
 	-- Timeout fallback auto-confirms safely so match never stalls, and duplicate confirm is rejected
 	local fbConf = RationLogic.ConfirmDistribution(ration, nil, true, SurvivorRegistry, reg, InventoryLogic, inv, ShelterLogic, sh, ItemCatalog, Config, m)
@@ -1428,6 +1429,91 @@ runTest("0.7.3.1 C3: suburb loot table uses only catalog items", function()
 		assertTrue(ItemCatalog.Get(entry.ItemId) ~= nil, "suburb loot entry " .. i .. " is a catalog item: " .. tostring(entry.ItemId))
 		assertTrue(type(entry.Offset.X) == "number" and type(entry.Offset.Y) == "number" and type(entry.Offset.Z) == "number", "entry " .. i .. " has an offset")
 	end
+end)
+
+runTest("0.7.3.1 final: composition lock refuses new survivors after Day 0; participants reconnect with their state", function()
+	local reg = SurvivorRegistry.New()
+	local a = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "A", Config, 0) :: any
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "B", Config, 0)
+	assertEq(SurvivorRegistry.IsLateArrival(reg, 303), false, "joining during Day 0 is allowed")
+	SurvivorRegistry.LockMatchComposition(reg, 2, Config)
+	assertEq(SurvivorRegistry.IsLateArrival(reg, 303), true, "new arrival after lock is late")
+	assertEq(SurvivorRegistry.EnsureHumanSurvivor(reg, 303, "Late", Config, 2), nil, "late arrival gets no survivor")
+	assertEq(SurvivorRegistry.Get(reg, SurvivorRegistry.MakeHumanId(303)), nil, "no record was created")
+	assertEq(SurvivorRegistry.GetHumanParticipantCount(reg), 2, "participant count unchanged")
+
+	-- A participant who disconnects and reconnects keeps their state (no fresh Energy or healing)
+	a.RemainingEnergy = 1
+	a.Survival.Health = 40
+	a.Survival.ConsecutiveMissedFoodDays = 1
+	SurvivorRegistry.MarkHumanDisconnected(reg, 101)
+	assertEq(SurvivorRegistry.IsLateArrival(reg, 101), false, "existing participant is not a late arrival")
+	local back = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "A", Config, 3) :: any
+	assertEq(back, a, "same record returned on reconnect")
+	assertEq(back.IsPresent, true, "present again")
+	assertEq(back.RemainingEnergy, 1, "Energy not refilled by reconnecting")
+	assertEq(back.Survival.Health, 40, "health not reset by reconnecting")
+	assertEq(back.Survival.ConsecutiveMissedFoodDays, 1, "deprivation not reset by reconnecting")
+
+	SurvivorRegistry.Reset(reg, Config)
+	assertEq(SurvivorRegistry.IsLateArrival(reg, 303), false, "a restarted match accepts new players again")
+end)
+
+runTest("0.7.3.1 final: disconnected Home survivors can be fed but cannot work, and still face dusk consequences", function()
+	local reg = SurvivorRegistry.New()
+	local h = SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 0) :: any
+	local off = SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "Offline", Config, 0) :: any
+	local away = SurvivorRegistry.EnsureHumanSurvivor(reg, 303, "Away", Config, 0) :: any
+	SurvivorRegistry.LockMatchComposition(reg, 3, Config)
+	SurvivorRegistry.MarkHumanDisconnected(reg, 202)
+	away.Team = "Expedition"
+
+	local okOff, reasonOff = RationLogic.GetEligibility(off)
+	assertEq(okOff, true, "disconnected Home survivor is eligible for rations")
+	assertEq(reasonOff, "Eligible (offline)", "host sees that the survivor is offline")
+	assertEq((RationLogic.GetEligibility(away)), false, "survivor on expedition is not eligible")
+	assertEq((RationLogic.GetEligibility(h)), true, "connected Home survivor is eligible")
+
+	assertEq((SurvivorRegistry.CanSpendEnergy(reg, { off.SurvivorId }, 1, "Home")), false, "disconnected survivor cannot spend Energy")
+	assertEq((SurvivorRegistry.SetAssignment(reg, off.SurvivorId, "Maintenance")), false, "disconnected survivor cannot be assigned")
+
+	-- Dusk consequences still apply while offline
+	local missedBefore = off.Survival.ConsecutiveMissedFoodDays
+	SurvivorRegistry.ResolveDailyBoundary(reg, Config)
+	assertEq(off.Survival.ConsecutiveMissedFoodDays, missedBefore + 1, "an unfed offline survivor still misses a day")
+end)
+
+runTest("0.7.3.1 final: door reinforcement only on physical doors; voluntary labor still works; version", function()
+	assertEq(Config.Version, "0.7.3.1", "Config.Version updated")
+	assertEq(ShelterLogic.IsPhysicalDoor(Config, "front_door"), true, "front door is physical")
+	assertEq(ShelterLogic.IsPhysicalDoor(Config, "pantry_door"), false, "pantry door has no rig")
+
+	local sh = ShelterLogic.New(Config)
+	local inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers)
+	local reg = SurvivorRegistry.New()
+	local m = MatchStateLogic.New(Config, true)
+	MatchStateLogic.SetPhase(m, "Day", Config)
+	ShelterLogic.AssignHostIfNeeded(sh, { "101", "202" })
+	SurvivorRegistry.EnsureHumanSurvivor(reg, 101, "Host", Config, 1)
+	local helper = SurvivorRegistry.EnsureHumanSurvivor(reg, 202, "Helper", Config, 1) :: any
+	InventoryLogic.TryPickupWorldItem(inv, "101", "w1", "wood_planks", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "m1", "metal_scrap", 2, ItemCatalog)
+	InventoryLogic.TryPickupWorldItem(inv, "101", "hm1", "hammer", 1, ItemCatalog)
+	InventoryLogic.DepositAllBackpackToContainer(inv, "101", "base_storage", ItemCatalog)
+
+	local okRoom, msgRoom = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "Defense", "pantry_door", "101", ItemCatalog, Config, m, "door_reinforcement")
+	assertEq(okRoom, false, "room door without a physical door cannot be reinforced")
+	assertTrue(string.find(msgRoom, "no physical door", 1, true) ~= nil, "message explains why")
+
+	local ok, _, proj = ShelterLogic.StartConstructionProject(sh, InventoryLogic, inv, "Defense", "front_door", "101", ItemCatalog, Config, m, "door_reinforcement")
+	assertEq(ok, true, "front door reinforcement starts (host)")
+	-- A non-host player volunteers their own labor on the host's project
+	local energyBefore = helper.RemainingEnergy
+	assertEq((ShelterLogic.ContributeProjectLabor(sh, InventoryLogic, inv, (proj :: any).ProjectId, { helper.SurvivorId }, 1, ItemCatalog, Config, m, SurvivorRegistry, reg)), true, "volunteer contribution accepted")
+	assertEq(helper.RemainingEnergy, energyBefore - 1, "the volunteer spent their own Energy")
+	-- ...but only the survivor's own player may direct them
+	assertEq((SurvivorRegistry.CanDirectSurvivor(reg, 101, helper.SurvivorId, true)), false, "host cannot direct another human's labor")
+	assertEq((SurvivorRegistry.CanDirectSurvivor(reg, 202, helper.SurvivorId, false)), true, "a player directs their own labor")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

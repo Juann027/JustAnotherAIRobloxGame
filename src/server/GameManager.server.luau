@@ -110,6 +110,15 @@ local function isAuthorizedDev(player: Player): boolean
 	return false
 end
 
+-- 0.7.3.1: read-only survival snapshot shown to observers (late arrivals after the composition
+-- lock). It is never stored in the registry and never counts as a participant.
+local OBSERVER_SURVIVAL = (function()
+	local s = SurvivalLogic.NewSurvivor(Config.Survival)
+	s.IsAlive = false
+	s.Health = 0
+	return s
+end)()
+
 local function isPlayerAliveAndActive(player: Player): boolean
 	local rec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
 	if not rec or not rec.Survival.IsAlive then
@@ -776,7 +785,11 @@ end
 local function buildStatePayloadForPlayer(player: Player)
 	local key = getPlayerKey(player)
 	local bp = InventoryLogic.EnsurePlayer(inventoryState, key)
+	-- 0.7.3.1: a player who arrived after the composition lock is an observer with no survivor record.
 	local humanRec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
+	local isObserver = humanRec == nil
+	local localSurvivorId = if humanRec then humanRec.SurvivorId else ("observer:" .. tostring(player.UserId))
+	local localSurvival = if humanRec then humanRec.Survival else OBSERVER_SURVIVAL
 	local accessFilter = getContainerAccessFilter()
 
 	local bpEntries = {}
@@ -847,7 +860,7 @@ local function buildStatePayloadForPlayer(player: Player)
 	local overview = InventoryLogic.GetShelterOverview(inventoryState, ItemCatalog, accessFilter)
 	local homeEnergy = SurvivorRegistry.GetTeamEnergySummary(survivorRegistry, "Home")
 	local expeditionEnergy = SurvivorRegistry.GetTeamEnergySummary(survivorRegistry, "Expedition")
-	local isLocalOnExp = expeditionState.ActiveHumanExpeditions[humanRec.SurvivorId] ~= nil
+	local isLocalOnExp = expeditionState.ActiveHumanExpeditions[localSurvivorId] ~= nil
 	local invContext = if matchState.Phase == Config.Phases.DayZero
 		then "DayZero"
 		elseif isLocalOnExp then "Expedition"
@@ -883,7 +896,7 @@ local function buildStatePayloadForPlayer(player: Player)
 		Production = buildProductionPayload(),
 		Expedition = {
 			SiteName = Config.Expedition.SiteName,
-			IsLocalOnExpedition = expeditionState.ActiveHumanExpeditions[humanRec.SurvivorId] ~= nil,
+			IsLocalOnExpedition = expeditionState.ActiveHumanExpeditions[localSurvivorId] ~= nil,
 			HomeAttendantCount = ExpeditionLogic.GetHomeAttendantCount(survivorRegistry, nil),
 			RemainingNpcLoot = ExpeditionLogic.GetRemainingNpcLootCount(expeditionState),
 			ActiveNpcRuns = (function()
@@ -904,14 +917,15 @@ local function buildStatePayloadForPlayer(player: Player)
 			Offers = TradeLogic.GetOffersSummary(tradeState, Config),
 		},
 		Survivors = buildRosterPayload(),
-		LocalSurvivorId = humanRec.SurvivorId,
+		LocalSurvivorId = localSurvivorId,
+		IsObserver = isObserver,
 		TeamEnergy = {
 			Home = homeEnergy,
 			Expedition = expeditionEnergy,
 		},
 		Reservations = reservationsList,
 		NearbyPlayers = nearbyPlayers,
-		Survivor = humanRec.Survival,
+		Survivor = localSurvival,
 		Windows = windowsSummary,
 		ExposedRooms = MatchStateLogic.GetExposedRooms(matchState, shelterState.Defenses),
 		Threat = matchState.Threat,
@@ -1151,7 +1165,12 @@ local function restartMatch(initiatedBy: Player?)
 	resetExpeditionSiteVisuals()
 
 	for _, player in ipairs(Players:GetPlayers()) do
-		local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, 0)
+		-- Composition is unlocked after Reset, so every connected player (observers included) joins.
+		local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, 0) :: any
+		local pk = getPlayerKey(player)
+		if not table.find(playerJoinOrder, pk) then
+			table.insert(playerJoinOrder, pk)
+		end
 		if
 			not player.Character
 			or (
@@ -1163,6 +1182,7 @@ local function restartMatch(initiatedBy: Player?)
 		end
 		applySurvivorToHumanoid(player, rec.Survival)
 	end
+	ShelterLogic.AssignHostIfNeeded(shelterState, playerJoinOrder)
 
 	local smOrigin = Vector3.new(
 		Config.World.SupermarketOrigin.X,
@@ -2121,17 +2141,28 @@ end)
 -- Player lifecycle (preserves survivor Energy, Survival, Team & Backpack inventory on disconnect/rejoin!)
 local function onPlayerAdded(player: Player)
 	local key = getPlayerKey(player)
-	if not table.find(playerJoinOrder, key) then
+
+	-- 0.7.3.1 (owner decision): after the Day 0 composition lock, only existing participants may
+	-- (re)join as survivors. A new arrival becomes an observer: no survivor record, no Energy, no
+	-- host eligibility, and every action is refused by isPlayerAliveAndActive.
+	local existingRec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
+	local isLateArrival = SurvivorRegistry.IsLateArrival(survivorRegistry, player.UserId)
+
+	if not isLateArrival and not table.find(playerJoinOrder, key) then
 		table.insert(playerJoinOrder, key)
 	end
 	ShelterLogic.AssignHostIfNeeded(shelterState, playerJoinOrder)
 	InventoryLogic.EnsurePlayer(inventoryState, key)
 
-	local existingRec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
 	local wasOnExpedition = existingRec ~= nil and existingRec.Team == "Expedition"
-	local rec = SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
-	if not wasOnExpedition then
+	local rec = if isLateArrival
+		then nil
+		else SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, player.UserId, player.Name, Config, matchState.DayNumber)
+	if rec and not wasOnExpedition then
 		rec.Location = if matchState.Phase == Config.Phases.DayZero then "Supermarket" else "living_room"
+	end
+	if isLateArrival then
+		notifyPlayer(player, "This match's survivors were set on Day 0. You are observing until the match restarts.", "Info")
 	end
 
 	local function handleCharacter()

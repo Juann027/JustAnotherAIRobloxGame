@@ -9,7 +9,7 @@
 
 local Config = {}
 
-Config.Version = "0.7.1"
+Config.Version = "0.7.3.1"
 
 -- Inventory (0.7.1: Centralized Base Inventory in dedicated Storage Room; Backpack for Day 0 & Expeditions)
 Config.BackpackCapacity = 8
@@ -792,6 +792,9 @@ Config.WindowStates = {
 Config.DoorWindow = {
 	LockDurationSeconds = 1.2,
 	MaxInteractionAgeSeconds = 15,
+	-- Doors that exist as interactive rigs in ShelterMap (Door_<id>). Only these can be reinforced;
+	-- the other room door ids in Shelter.Rooms have no physical door until environment integration.
+	PhysicalDoorIds = { "front_door", "back_door" },
 }
 
 Config.NightThreat = {

@@ -1,17 +1,22 @@
 ---
 id: D-003
-date: 2026-12-15
-status: awaiting-owner
+date: 2026-12-16
+status: decided
+decided_by: owner (Juan), 2026-12-16
 tags: [decision]
 ---
-# Choices made provisionally in 0.7.3.1, waiting for the owner
+# Owner decisions on the 0.7.3.1 provisional choices
 
-1. Removing a barricade returns no materials.
-2. A Damaged barricade still protects; an Unusable one does not.
-3. A locked window without a barricade is not night-safe.
-4. Composition counts every human present on Day 0, even one who later leaves for good.
-5. Players who join after Day 0 are not added to the composition.
-6. The permission split (humans direct themselves; the host directs NPCs, rations and major upgrades) is provisional.
-7. Room door ids in Config can receive door_reinforcement although they have no physical door (see [[audit-log/2026-12-15-door-window-registration]]).
-8. `Config.Version` still reads 0.7.1; the release number is the owner's call.
-9. Unchanged on purpose: rations for disconnected survivors.
+File name kept for stable links; every item below is now decided.
+
+1. Removing a barricade returns no materials (for now).
+2. A Damaged barricade still protects; its resistance should be lower once threats return. An Unusable barricade gives no protection.
+3. A locked window without a barricade is not automatically safe against future supernatural threats.
+4. Participation locks after Day 0. Existing participants can reconnect with their state; new players do not become active survivors after the lock (they observe until the match restarts).
+5. Permission split stays: humans control their own labor; the host controls NPCs, recruitment, ration distribution and major structural upgrades. Voluntary cooperative labor stays possible.
+6. Living Home-team survivors who are disconnected can still receive food and water from the host. While absent they cannot spend Energy or do tasks. Disconnecting gives no free resources, does not prevent survival consequences and does not reset survivor state.
+7. Door reinforcement is unavailable for room doors without a registered physical door until the environment integration milestone.
+8. `Config.Version` is 0.7.3.1.
+9. Economy values stay as they are; balance recommendations in ECONOMY.md are not applied.
+
+Still open for later milestones: how much weaker a Damaged barricade is, and which decorative windows become gameplay windows when threats return.

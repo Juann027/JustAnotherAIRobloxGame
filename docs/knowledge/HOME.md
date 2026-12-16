@@ -8,7 +8,7 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 
 ## Before you change a system
 1. Find the system in the table below and read its incidents and lessons (only those).
-2. Check [[decisions/D-003-pending-owner-decisions|pending owner decisions]] before touching behaviour that depends on them.
+2. Check [[decisions/D-003-pending-owner-decisions|the 0.7.3.1 owner decisions]] before touching behaviour that depends on them.
 3. After your change, add or update an incident when a regression is found, and add an audit-log entry for each audit.
 
 | System | Read first |
@@ -21,6 +21,8 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 | Labor, NPCs, host powers | [[incidents/INC-2026-12-15-07-labor-permissions]] |
 | Economy and simulator | [[incidents/INC-2026-12-15-03-economy-simulator]], [[lessons/L-002-fail-loudly]] |
 | Rations, composition, barter | [[incidents/INC-2026-12-15-11-minor-server-issues]] |
+| Visuals, props, map art, assets | [[incidents/INC-2026-12-15-12-owner-assets-not-integrated]], [[lessons/L-005-use-supplied-assets-first]] |
+| Joining, reconnecting, composition | [[decisions/D-003-pending-owner-decisions]] (decisions 4 and 6) |
 | Any report of a fix | [[lessons/L-004-claims-need-evidence]] |
 
 ## Folders

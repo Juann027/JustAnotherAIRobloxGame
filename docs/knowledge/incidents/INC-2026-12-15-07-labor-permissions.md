@@ -19,7 +19,7 @@ tags: [incident]
 
 **Why it was missed.** No multi-player permission tests.
 
-**Correction (0.7.3.1).** Provisional rule from the owner: humans direct only their own labor; the host directs NPC recruitment, NPC assignments, NPC expeditions, rations and major upgrades; survivors on an expedition get no shelter assignment. Enforced by `SurvivorRegistry.CanDirectSurvivor` and server-side contributor filtering. The Dossier disables host-only buttons.
+**Correction (0.7.3.1).** Owner rule (confirmed 2026-12-16): humans direct only their own labor; the host directs NPC recruitment, NPC assignments, NPC expeditions, rations and major upgrades; survivors on an expedition get no shelter assignment. Enforced by `SurvivorRegistry.CanDirectSurvivor` and server-side contributor filtering. The Dossier disables host-only buttons.
 
 **Verification.** Lune test of CanDirectSurvivor. The remotes need a two-client Studio check.
 

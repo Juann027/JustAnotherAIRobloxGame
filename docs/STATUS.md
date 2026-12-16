@@ -5,22 +5,22 @@
 Branch `fix/0.7.3.1-technical-stabilization`, stacked on PR #10 (`phase/0.7.3-ui-experience`, `496d05c`). Owner-authorized fixes only. No 0.7.4 work, no new gameplay systems, no merge, no publish. Incidents, lessons and decisions: [docs/knowledge/HOME.md](knowledge/HOME.md).
 
 ### Cloud verification (no Studio)
-- Lune: 39 passed, 0 failed (30 earlier + 9 for 0.7.3.1).
+- Lune: 42 passed, 0 failed (30 earlier + 12 for 0.7.3.1).
 - luau-compile: every tracked `.luau` plus the new modules, 0 failures.
 - `rojo build default.project.json`: built.
 - `lune run tools/build_map.luau`: `map/AuthoredMap.rbxm` byte-identical to `496d05c`.
 - `python3 simulations/survival_economy.py`: runs from the game modules; an empty data file exits with code 2. Results in [ECONOMY.md](ECONOMY.md).
 
 ### Status by category
-**Fixed and verified (automated):** C3 simulator, C4 dawn overdue only, C6 lock lifecycle, C8 obsolete containers, J1–J4 window logic, S1 ration failures reported, S3/S4 composition counts Day-0 humans.
+**Fixed and verified (automated):** C3 simulator, C4 dawn overdue only, C6 lock lifecycle, C8 obsolete containers, J1–J4 window logic, S1 ration failures reported, S3/S4 composition counts Day-0 humans, composition lock for late arrivals (logic), rations for disconnected Home survivors, door reinforcement limited to physical doors, voluntary labor, `Config.Version` 0.7.3.1.
 
-**Fixed, awaiting Studio:** M1 mouse clicks (cause still suspected), window geometry/collision/labels, C1 base storage only at home, C2 physical travel, C5 drop floor detection, C7 permissions with two clients, Day-0 disconnect and rejoin.
+**Fixed, awaiting Studio:** M1 mouse clicks (cause still suspected), window geometry/collision/labels, C1 base storage only at home, C2 physical travel, C5 drop floor detection, C7 permissions with two clients, Day-0 disconnect and rejoin, late-arrival observer view and host eligibility.
 
-**Confirmed, not fixed:** 14 room door ids can receive door reinforcement without a physical door; `Config.Version` reads 0.7.1. See [registration checklist](knowledge/audit-log/2026-12-15-door-window-registration.md).
+**Confirmed, not fixed:** owner Blender batches A01–A06 are still unused; the game shows placeholders ([INC-12](knowledge/incidents/INC-2026-12-15-12-owner-assets-not-integrated.md), for the asset milestone). A late-arrival observer keeps a walking character (cannot act). 14 room doors have no physical door ([checklist](knowledge/audit-log/2026-12-15-door-window-registration.md)).
 
 **Suspected:** S2 partial items in barter (not reproducible with current offers; guarded by a test).
 
-**Awaiting owner decisions:** [D-003](knowledge/decisions/D-003-pending-owner-decisions.md) (barricade removal refund, damaged barricades, lock vs night safety, composition, late joiners, permission split). The disconnected-survivor ration policy is unchanged.
+**Owner decisions applied (2026-12-16):** [D-003](knowledge/decisions/D-003-pending-owner-decisions.md). Economy values unchanged; balance recommendations not applied.
 
 ### Studio acceptance (manual)
 1. LMB and RMB near a door, window, pickup and container: nothing happens in the world. E and F work; gamepad X/Y and touch buttons work; the golden outline follows the target.
@@ -31,7 +31,11 @@ Branch `fix/0.7.3.1-technical-stabilization`, stacked on PR #10 (`phase/0.7.3-ui
 6. Drop items on the upper floor and in the basement: they land on that floor. Drop where there is no floor: refused, item kept.
 7. Two clients on one door: only one lock action at a time; leaving cancels it.
 8. Two clients, one overdue at dawn: only that player is moved and unloaded.
-9. Non-host cannot assign NPCs, send NPC expeditions or spend another player's Energy.
+9. Non-host cannot assign NPCs, send NPC expeditions or spend another player's Energy; a non-host can still contribute their own labor to the host's project.
+10. Late arrival: start with two clients, pass Day 0, then join a third. The third sees "OBSERVING", has no survivor in the roster, cannot pick up, deposit, interact or become host. Restart the match: the third joins as a survivor.
+11. Reconnect: a participant leaves on Day 2 and rejoins. Health, Energy, deprivation and backpack are the same as when they left; they are not a new survivor.
+12. Offline ration: with one participant disconnected at dawn, the host sees them as "Eligible (offline)" and can feed them; they cannot be assigned work while away; an unfed offline survivor still misses the day.
+13. The Dossier has no door reinforcement button today; the server refuses reinforcement on any room door without a physical door (only front and back doors qualify).
 
 ## Previous milestone — 0.7.3 Survival Dossier
 

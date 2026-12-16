@@ -118,14 +118,22 @@ local function addRecord(state: SurvivorRegistryState, rec: SurvivorRecord)
 	state.Survivors[rec.SurvivorId] = rec
 end
 
--- Human join/rejoin: preserves existing survival & Energy state if player reconnects mid-match
+-- 0.7.3.1 (owner decision): match participation is locked once the composition is locked after
+-- Day 0. A human with an existing record is a participant and may reconnect; anyone else is a new
+-- arrival and must not become an active survivor until the match restarts.
+function SurvivorRegistry.IsLateArrival(state: SurvivorRegistryState, userId: number): boolean
+	return state.CompositionLocked and state.Survivors[SurvivorRegistry.MakeHumanId(userId)] == nil
+end
+
+-- Human join/rejoin: preserves existing survival & Energy state if player reconnects mid-match.
+-- Returns nil for a new arrival after the composition lock (see IsLateArrival).
 function SurvivorRegistry.EnsureHumanSurvivor(
 	state: SurvivorRegistryState,
 	userId: number,
 	displayName: string,
 	config: any,
 	currentDay: number?
-): SurvivorRecord
+): SurvivorRecord?
 	local id = SurvivorRegistry.MakeHumanId(userId)
 	local existing = state.Survivors[id]
 	if existing then
@@ -135,6 +143,9 @@ function SurvivorRegistry.EnsureHumanSurvivor(
 			existing.BehaviorState = if existing.Assignment == "Idle" then "Idle" else "Assigned"
 		end
 		return existing
+	end
+	if state.CompositionLocked then
+		return nil
 	end
 
 	local surv = SurvivalLogic.NewSurvivor(config.Survival)
@@ -675,7 +686,7 @@ export type AutoRationSummary = {
 }
 
 -- Optional automatic rationing before Dusk resolution:
--- Only rations living survivors physically present at the shelter (Team == "Home" and IsPresent).
+-- Only rations living Home-team survivors (connected or temporarily disconnected).
 -- Never generates items; skips already-fed & reserved/inaccessible stock.
 function SurvivorRegistry.RunAutoRation(
 	state: SurvivorRegistryState,
@@ -697,7 +708,7 @@ function SurvivorRegistry.RunAutoRation(
 	if not shelterLogic.IsShelterFunctionAvailable(shelterState, "rationing", matchState) then
 		for _, sid in ipairs(state.SurvivorOrder) do
 			local rec = state.Survivors[sid]
-			if rec and rec.Survival.IsAlive and rec.IsPresent and rec.Team == "Home" then
+			if rec and rec.Survival.IsAlive and rec.Team == "Home" then
 				if rec.Survival.FoodConsumedToday < 1 then
 					table.insert(summary.UnfedNames, rec.DisplayName)
 				end
@@ -713,7 +724,9 @@ function SurvivorRegistry.RunAutoRation(
 	for _, sid in ipairs(state.SurvivorOrder) do
 		local rec = state.Survivors[sid]
 		if rec and rec.Survival.IsAlive then
-			if not rec.IsPresent or rec.Team ~= "Home" then
+			-- 0.7.3.1 owner decision: disconnected Home survivors may still be fed; only absence
+			-- from the shelter (expedition) skips them.
+			if rec.Team ~= "Home" then
 				table.insert(summary.SkippedAwayOrOfflineNames, rec.DisplayName)
 			else
 				-- Independent Food allocation

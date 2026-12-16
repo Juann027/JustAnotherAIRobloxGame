@@ -179,6 +179,13 @@ function ShelterLogic.Reset(state: ShelterState, config: any)
 end
 
 -- Host Authority & Deterministic Succession
+-- 0.7.3.1: only doors with a registered physical rig (Config.DoorWindow.PhysicalDoorIds) can be
+-- reinforced. Room door ids without a door rig stay listed in Config but cannot be bought.
+function ShelterLogic.IsPhysicalDoor(config: any, doorId: string): boolean
+	local ids = config.DoorWindow and config.DoorWindow.PhysicalDoorIds
+	return ids ~= nil and table.find(ids, doorId) ~= nil
+end
+
 function ShelterLogic.AssignHostIfNeeded(state: ShelterState, orderedPlayerKeys: { string }): string?
 	if state.HostPlayerKey and table.find(orderedPlayerKeys, state.HostPlayerKey) then
 		return state.HostPlayerKey
@@ -597,6 +604,9 @@ function ShelterLogic.StartConstructionProject(
 			ownerRoom = ShelterLogic.FindRoomForTarget(state, "Door", targetId)
 			if not ownerRoom then
 				return false, "Unknown door for reinforcement", nil
+			end
+			if not ShelterLogic.IsPhysicalDoor(config, targetId) then
+				return false, "This door has no physical door yet; reinforcement is unavailable until the environment milestone", nil
 			end
 		elseif defenseKind == "room_reinforcement" then
 			ownerRoom = state.Rooms[targetId]
