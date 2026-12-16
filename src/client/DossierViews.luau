@@ -106,7 +106,7 @@ return function(root, width, s, v, draw, open, send, arrivals)
 	local crew = {}
 	local energy = 0
 	for _, r in s.Survivors do
-		if v.crew[r.SurvivorId] and r.Team == "Home" and r.Survival.IsAlive and r.RemainingEnergy > 0 then
+		if v.crew[r.SurvivorId] and r.IsPresent ~= false and r.Team == "Home" and r.Survival.IsAlive and r.RemainingEnergy > 0 then
 			table.insert(crew, r.SurvivorId)
 			energy += r.RemainingEnergy
 		end
@@ -354,7 +354,9 @@ return function(root, width, s, v, draw, open, send, arrivals)
 			local on = table.find(crew, id) ~= nil
 			local y = a:take(165)
 			local f = U.card(root, r, 0, y, left, 87)
+			-- 0.7.3.1: disconnected participants stay listed as Offline (no labor or tasks).
 			local status = not life.IsAlive and "Deceased"
+				or r.IsPresent == false and "Offline"
 				or r.Team ~= "Home" and "Away"
 				or r.RemainingEnergy <= 0 and "Resting"
 				or "Available"
@@ -391,7 +393,9 @@ return function(root, width, s, v, draw, open, send, arrivals)
 			U.button(f, on and "On crew" or "Add to crew", 10, 117, w, 42, function()
 				v.crew[id] = not on
 				change("person", id)
-			end, on, status ~= "Available" and status)
+			end, on, status ~= "Available" and status
+				or r.SurvivorType == "Human" and id ~= s.LocalSurvivorId and "Only they can commit their labor."
+				or r.SurvivorType == "NPC" and hostOnly)
 			U.button(f, "Assignment", 18 + w, 117, w, 42, function()
 				change("person", id)
 			end)
@@ -409,7 +413,9 @@ return function(root, width, s, v, draw, open, send, arrivals)
 		end, true)
 		if selected then
 			b:text(selected.DisplayName, U.paper, 32, U.title, 22)
-			if selected.Team == "Home" and selected.Survival.IsAlive then
+			if selected.IsPresent == false then
+				b:text("Offline. Still eligible for rations; no labor or tasks until they reconnect.", U.muted, 40)
+			elseif selected.Team == "Home" and selected.Survival.IsAlive then
 				b:tabs(
 					{ "Idle", "Maintenance", "Upgrade", "Unlock", "Construction", "Production" },
 					({ ShelterMaintenance = "Maintenance", RoomUnlockWork = "Unlock" })[selected.Assignment]
@@ -526,7 +532,7 @@ return function(root, width, s, v, draw, open, send, arrivals)
 		if room then
 			b:text(room.DisplayName, U.paper, 36, U.title, 24)
 			b:text(
-				(room.IsExposed and "Exposed" or "Covered") .. "   /   Defense " .. room.DefenseLevel,
+				(room.IsExposed and "Exposed" or "Protected") .. "   /   Defense " .. room.DefenseLevel,
 				room.IsExposed and U.amber or U.muted
 			)
 			if not room.IsAvailable then
@@ -553,6 +559,39 @@ return function(root, width, s, v, draw, open, send, arrivals)
 					true,
 					hostOnly or spec.FutureOnly and "Planned for a later episode." or short
 				)
+			end
+			-- 0.7.3.1: window barricades are construction (materials, tools, labor) through the
+			-- window_barricade project; there is no free Cover/Uncover any more.
+			local barricade = Config.Shelter.Defenses.window_barricade
+			for _, w in room.Windows or {} do
+				b:section(
+					("Barricade   /   %s   /   Lv %d of %d"):format(w.DisplayName, w.BarricadeLevel, barricade.MaxLevel)
+				)
+				b:text(w.Protection .. "   /   " .. w.OpenState .. "   /   " .. w.LockState, w.BarricadeLevel > 0 and U.olive or U.amber)
+				if w.BarricadeLevel < barricade.MaxLevel and not w.HasActiveProject then
+					b:text(barricade.LaborCost .. " base labor", U.muted)
+					local short = requirements(b, barricade.Requirements)
+					b:button(
+						w.BarricadeLevel > 0 and "Strengthen barricade" or "Build barricade",
+						request(
+							"Shelter",
+							"StartProject",
+							{ ProjectKind = "Defense", TargetId = w.Id, DefenseKind = barricade.Id }
+						),
+						false,
+						hostOnly or short
+					)
+				elseif w.HasActiveProject then
+					b:text("Barricade work in progress (see Works).", U.muted)
+				end
+				if w.BarricadeLevel > 0 then
+					b:button(
+						"Remove barricade   ·   materials are not recovered",
+						request("Shelter", "RemoveDefense", { DefenseKind = barricade.Id, TargetId = w.Id }),
+						false,
+						hostOnly or w.HasActiveProject and "Finish or cancel the barricade work first."
+					)
+				end
 			end
 			if room.IsUnlocked then
 				local def = Config.Shelter.Defenses.room_reinforcement
@@ -591,10 +630,18 @@ return function(root, width, s, v, draw, open, send, arrivals)
 		a:text(exp.HomeAttendantCount .. " at home   /   " .. exp.RemainingNpcLoot .. " NPC finds left", U.muted)
 		local away = exp.IsLocalOnExpedition
 		local guard = exp.HomeAttendantCount < 2 and "One survivor must stay home."
+		-- 0.7.3.1: departing and returning happen only at the physical gate / return point;
+		-- this button just asks the server for directions.
+		a:text(
+			away and "Return at the site's return point (press E there)."
+				or "Depart at the gate on the front edge of the property (press E there).",
+			U.paper,
+			40
+		)
 		a:button(
-			away and "Return to shelter" or "Depart",
+			away and "Directions to the return point" or "Directions to the gate",
 			request("Expedition", away and "ReturnHuman" or "DepartHuman"),
-			true,
+			false,
 			not away and (guard or s.Phase == "Night" and "Wait for dawn.")
 		)
 		a:button("Check backpack   ›", function()
@@ -616,7 +663,8 @@ return function(root, width, s, v, draw, open, send, arrivals)
 					"Send " .. r.DisplayName .. "   ·   " .. cost .. " Energy",
 					request("Expedition", "StartNpcExpedition", { SurvivorId = r.SurvivorId }),
 					false,
-					guard
+					hostOnly
+						or guard
 						or r.RemainingEnergy < cost and "Too little Energy."
 						or exp.RemainingNpcLoot == 0 and "Site depleted."
 				)

@@ -42,6 +42,24 @@ local function findOffer(config: any, offerId: string): any?
 	return nil
 end
 
+-- C8 (0.7.3.1): destinations are the shelter containers that actually exist in the inventory
+-- (today only the centralized base_storage); obsolete per-room container names were removed.
+local function shelterContainerCandidates(invState: any): { string }
+	local ids: { string } = {}
+	for cid in pairs(invState.Containers) do
+		table.insert(ids, cid)
+	end
+	table.sort(ids, function(a, b)
+		if a == "base_storage" then
+			return b ~= "base_storage"
+		elseif b == "base_storage" then
+			return false
+		end
+		return a < b
+	end)
+	return ids
+end
+
 local function findDestinationContainer(
 	invLogic: any,
 	invState: any,
@@ -54,16 +72,7 @@ local function findDestinationContainer(
 	if not def then
 		return nil
 	end
-	local candidates: { string }
-	if def.Category == "Food" then
-		candidates = { "base_storage", "food_cabinet", "pantry_shelves", "refrigerator", "general_crate" }
-	elseif def.Category == "Water" then
-		candidates = { "base_storage", "water_container", "basement_water_tank", "refrigerator", "general_crate" }
-	elseif def.Category == "Tools" or def.Category == "Materials" then
-		candidates = { "base_storage", "tool_storage", "garage_rack", "basement_materials_rack", "general_crate" }
-	else
-		candidates = { "base_storage", "general_crate" }
-	end
+	local candidates = shelterContainerCandidates(invState)
 
 	for _, cid in ipairs(candidates) do
 		if invState.Containers[cid] and accessFilter(cid) then

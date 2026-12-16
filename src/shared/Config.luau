@@ -9,7 +9,7 @@
 
 local Config = {}
 
-Config.Version = "0.7.1"
+Config.Version = "0.7.3.1"
 
 -- Inventory (0.7.1: Centralized Base Inventory in dedicated Storage Room; Backpack for Day 0 & Expeditions)
 Config.BackpackCapacity = 8
@@ -624,6 +624,12 @@ Config.Security = {
 	MaxPlayerTransferDistance = 16,
 	MaxDropOffset = 4,
 	RemoteRateLimitSeconds = 0.12,
+	-- 0.7.3.1 server-validated world interactions (RequestWorldInteraction)
+	InteractionDistanceTolerance = 3, -- studs on top of the prompt's MaxActivationDistance (latency)
+	InteractionLineOfSightTolerance = 3.5, -- a ray stopping this close to the target still counts as visible
+	-- 0.7.3.1 drop placement: downward floor search below the drop point
+	DropFloorSearchUp = 3,
+	DropFloorSearchDown = 14,
 }
 
 Config.Survival = {
@@ -773,10 +779,22 @@ Config.Trading = {
 	},
 }
 
+-- 0.7.3.1: window state is OpenState (Open/Closed) + LockState + Condition; protection
+-- comes only from window_barricade construction (see WindowProtection.luau).
 Config.WindowStates = {
 	Open = "Open",
 	Closed = "Closed",
-	Covered = "Covered",
+}
+
+-- 0.7.3.1: provisional server-owned lock/unlock lifecycle (the final minigame belongs to
+-- the next UI milestone). The server completes the action itself after LockDurationSeconds;
+-- a client "Complete" earlier than that is refused and client "Success" is never trusted.
+Config.DoorWindow = {
+	LockDurationSeconds = 1.2,
+	MaxInteractionAgeSeconds = 15,
+	-- Doors that exist as interactive rigs in ShelterMap (Door_<id>). Only these can be reinforced;
+	-- the other room door ids in Shelter.Rooms have no physical door until environment integration.
+	PhysicalDoorIds = { "front_door", "back_door" },
 }
 
 Config.NightThreat = {

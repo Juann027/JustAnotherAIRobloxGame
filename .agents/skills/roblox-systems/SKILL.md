@@ -17,6 +17,10 @@ description: Existing Luau/Rojo architecture, server authority, RemoteEvent vali
   - Type-check all payload fields and enforce positive integer quantities (`math.floor(n) == n`, finite, `>= 1`).
   - Verify player is alive (`isPlayerAliveAndActive`), in the right phase, within interaction distance, and authorized (`isHost` for structural decisions, `isAuthorizedDev` for dev actions).
   - Apply per-player rate limiting on state-mutating remotes.
+- **World Interaction (0.7.3.1)**: never connect `ProximityPrompt.Triggered`. Register prompt handlers with `bindInteraction`; the client fires `RequestWorldInteraction(prompt, slot)` on E/F and the server checks registration, slot, liveness, distance and line of sight.
+- **At-home actions**: base storage, production, trade and construction go through `validateAtHomeBase` (Home team, not on an expedition, inside `Config.Shelter.PropertyBounds`). Expedition departure and return happen only at the physical travel points.
+- **Timed actions** (locks): the server issues a token, times the action and completes it; never commit a client-reported success.
+- **Labor**: humans direct only themselves; the host directs NPCs (`SurvivorRegistry.CanDirectSurvivor`).
 - **Multiplayer Consistency**: Handle concurrent requests atomically on the server main thread, preserve item conservation on failed transactions, and implement deterministic host succession on disconnect.
 
 ## Rojo & Studio Sync

@@ -118,14 +118,31 @@ local function addRecord(state: SurvivorRegistryState, rec: SurvivorRecord)
 	state.Survivors[rec.SurvivorId] = rec
 end
 
--- Human join/rejoin: preserves existing survival & Energy state if player reconnects mid-match
+-- 0.7.3.1 match admission (owner decision, lobby model): the people who are in the match when it
+-- starts are its participants; nobody else may enter an ongoing match. Until the lobby and
+-- matchmaking system exists, the Day 0 phase is the admission window (the composition locks at
+-- the Day 0 -> Day 1 boundary). After the lock, only humans with an existing survivor record may
+-- (re)connect. This is the single server-side admission check: the future lobby should feed its
+-- participant list into the registry before the lock and keep calling this function.
+function SurvivorRegistry.CheckMatchAdmission(state: SurvivorRegistryState, userId: number): (boolean, string?)
+	if not state.CompositionLocked then
+		return true, nil
+	end
+	if state.Survivors[SurvivorRegistry.MakeHumanId(userId)] ~= nil then
+		return true, nil
+	end
+	return false, "This match has already started and only its original survivors can rejoin. Please join another server."
+end
+
+-- Human join/rejoin: preserves existing survival & Energy state if player reconnects mid-match.
+-- Returns nil for a new arrival after the composition lock (see CheckMatchAdmission).
 function SurvivorRegistry.EnsureHumanSurvivor(
 	state: SurvivorRegistryState,
 	userId: number,
 	displayName: string,
 	config: any,
 	currentDay: number?
-): SurvivorRecord
+): SurvivorRecord?
 	local id = SurvivorRegistry.MakeHumanId(userId)
 	local existing = state.Survivors[id]
 	if existing then
@@ -135,6 +152,9 @@ function SurvivorRegistry.EnsureHumanSurvivor(
 			existing.BehaviorState = if existing.Assignment == "Idle" then "Idle" else "Assigned"
 		end
 		return existing
+	end
+	if state.CompositionLocked then
+		return nil
 	end
 
 	local surv = SurvivalLogic.NewSurvivor(config.Survival)
@@ -177,6 +197,19 @@ end
 
 function SurvivorRegistry.Get(state: SurvivorRegistryState, survivorId: string): SurvivorRecord?
 	return state.Survivors[survivorId]
+end
+
+-- S4 (0.7.3.1): every human who took part in Day 0, connected or not. Used to lock the match
+-- composition so a brief disconnect at the Day 0 -> Day 1 boundary cannot grant a Solo companion
+-- to a group that is actually multiplayer (and then keep it after the player rejoins).
+function SurvivorRegistry.GetHumanParticipantCount(state: SurvivorRegistryState): number
+	local count = 0
+	for _, rec in pairs(state.Survivors) do
+		if rec.SurvivorType == "Human" then
+			count += 1
+		end
+	end
+	return count
 end
 
 function SurvivorRegistry.GetPresentHumanCount(state: SurvivorRegistryState): number
@@ -289,12 +322,17 @@ function SurvivorRegistry.RenewDailyEnergyAtDawn(state: SurvivorRegistryState, d
 			local maxE = SurvivorRegistry.ComputeMaxDailyEnergy(rec.Survival, config)
 			rec.MaxEnergy = maxE
 			rec.RemainingEnergy = maxE
-			if rec.IsPresent then
-				if rec.ActiveProjectId then
+			if rec.ActiveProjectId then
+				if rec.IsPresent then
 					rec.BehaviorState = "Assigned"
-				else
-					rec.Assignment = "Idle"
-					rec.AssignedRoomId = nil
+				end
+			else
+				-- 0.7.3.1: yesterday's daily assignment ends for offline survivors too, so a reconnect
+				-- restores the same state a connected survivor would have (BehaviorState stays
+				-- Unavailable until they return).
+				rec.Assignment = "Idle"
+				rec.AssignedRoomId = nil
+				if rec.IsPresent then
 					rec.BehaviorState = "Idle"
 				end
 			end
@@ -446,6 +484,77 @@ function SurvivorRegistry.ClearProjectAssignment(state: SurvivorRegistryState, p
 			end
 		end
 	end
+end
+
+-- C7 (0.7.3.1) provisional permission rule for directing a survivor's labor / assignment:
+-- a player directs their own human survivor; only the host directs NPCs; nobody directs another
+-- human; survivors away on an expedition cannot take shelter assignments.
+function SurvivorRegistry.CanDirectSurvivor(
+	state: SurvivorRegistryState,
+	actorUserId: number,
+	targetSurvivorId: string,
+	actorIsHost: boolean
+): (boolean, string)
+	local rec = state.Survivors[targetSurvivorId]
+	if not rec then
+		return false, "Survivor not found"
+	end
+	if rec.Team ~= "Home" then
+		return false, rec.DisplayName .. " is away on an expedition"
+	end
+	if rec.SurvivorType == "Human" then
+		if rec.UserId ~= actorUserId then
+			return false, "You cannot direct another player's survivor"
+		end
+		return true, "OK"
+	end
+	if not actorIsHost then
+		return false, "Only the shelter host can direct NPC survivors"
+	end
+	return true, "OK"
+end
+
+-- 0.7.3.1: validates a labor contributor selection. Every named survivor must be one the actor
+-- may direct (CanDirectSurvivor), alive, at home and connected. Any invalid entry rejects the
+-- whole selection with a reason; no other survivor's Energy is ever substituted. An empty or
+-- missing selection means "my own labor".
+function SurvivorRegistry.ValidateLaborContributors(
+	state: SurvivorRegistryState,
+	actorUserId: number,
+	actorIsHost: boolean,
+	raw: any
+): ({ string }?, string?)
+	local selfId = SurvivorRegistry.MakeHumanId(actorUserId)
+	if raw == nil or (typeof(raw) == "table" and #raw == 0) then
+		return { selfId }, nil
+	end
+	if typeof(raw) ~= "table" then
+		return nil, "Invalid crew selection"
+	end
+	local out: { string } = {}
+	for _, v in ipairs(raw) do
+		if typeof(v) ~= "string" then
+			return nil, "Invalid crew selection"
+		end
+		if not table.find(out, v) then
+			local rec = state.Survivors[v]
+			if not rec then
+				return nil, "A selected survivor no longer exists"
+			end
+			if not rec.Survival.IsAlive then
+				return nil, rec.DisplayName .. " has died and cannot work"
+			end
+			if not rec.IsPresent then
+				return nil, rec.DisplayName .. " is offline and cannot contribute labor"
+			end
+			local ok, reason = SurvivorRegistry.CanDirectSurvivor(state, actorUserId, v, actorIsHost)
+			if not ok then
+				return nil, reason
+			end
+			table.insert(out, v)
+		end
+	end
+	return out, nil
 end
 
 -- Labor assignment (1 active assignment per living survivor)
@@ -634,7 +743,7 @@ export type AutoRationSummary = {
 }
 
 -- Optional automatic rationing before Dusk resolution:
--- Only rations living survivors physically present at the shelter (Team == "Home" and IsPresent).
+-- Only rations living Home-team survivors (connected or temporarily disconnected).
 -- Never generates items; skips already-fed & reserved/inaccessible stock.
 function SurvivorRegistry.RunAutoRation(
 	state: SurvivorRegistryState,
@@ -656,7 +765,7 @@ function SurvivorRegistry.RunAutoRation(
 	if not shelterLogic.IsShelterFunctionAvailable(shelterState, "rationing", matchState) then
 		for _, sid in ipairs(state.SurvivorOrder) do
 			local rec = state.Survivors[sid]
-			if rec and rec.Survival.IsAlive and rec.IsPresent and rec.Team == "Home" then
+			if rec and rec.Survival.IsAlive and rec.Team == "Home" then
 				if rec.Survival.FoodConsumedToday < 1 then
 					table.insert(summary.UnfedNames, rec.DisplayName)
 				end
@@ -672,7 +781,9 @@ function SurvivorRegistry.RunAutoRation(
 	for _, sid in ipairs(state.SurvivorOrder) do
 		local rec = state.Survivors[sid]
 		if rec and rec.Survival.IsAlive then
-			if not rec.IsPresent or rec.Team ~= "Home" then
+			-- 0.7.3.1 owner decision: disconnected Home survivors may still be fed; only absence
+			-- from the shelter (expedition) skips them.
+			if rec.Team ~= "Home" then
 				table.insert(summary.SkippedAwayOrOfflineNames, rec.DisplayName)
 			else
 				-- Independent Food allocation

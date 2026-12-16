@@ -1,6 +1,49 @@
 # Status and handoff
 
-## Current milestone — 0.7.3 Survival Dossier
+## Current milestone — 0.7.3.1 Technical Stabilization
+
+Branch `fix/0.7.3.1-technical-stabilization`, stacked on PR #10 (`phase/0.7.3-ui-experience`, `496d05c`). Owner-authorized fixes only. No 0.7.4 work, no new gameplay systems, no merge, no publish. Incidents, lessons and decisions: [docs/knowledge/HOME.md](knowledge/HOME.md).
+
+### Cloud verification (no Studio)
+- Lune: 45 passed, 0 failed (30 earlier + 15 for 0.7.3.1).
+- luau-compile: every tracked `.luau` plus the new modules, 0 failures.
+- `rojo build default.project.json`: built.
+- `lune run tools/build_map.luau`: `map/AuthoredMap.rbxm` byte-identical to `496d05c`.
+- `python3 simulations/survival_economy.py`: runs from the game modules; an empty data file exits with code 2. Results in [ECONOMY.md](ECONOMY.md).
+
+### Status by category
+**Fixed and verified (automated):** C3 simulator, C4 dawn overdue only, C6 lock lifecycle, C8 obsolete containers, J1–J4 window logic, S1 ration failures reported, S3/S4 composition counts Day-0 humans, lobby admission (logic), reconnect state (logic), invalid crew selections refused (logic), offline survivors listed as Offline (payload), rations for disconnected Home survivors, door reinforcement limited to physical doors, voluntary labor, `Config.Version` 0.7.3.1.
+
+**Fixed, awaiting Studio:** M1 mouse clicks (cause still suspected), window geometry/collision/labels, C1 base storage only at home, C2 physical travel, C5 drop floor detection, C7 permissions with two clients, Day-0 disconnect and rejoin. Changed after the live pass and not yet seen live: lobby admission (refused join), Offline roster status, explicit crew refusal, offline dawn assignment reset.
+
+**Confirmed, not fixed:** owner Blender batches A01–A06 are still unused; the game shows placeholders ([INC-12](knowledge/incidents/INC-2026-12-15-12-owner-assets-not-integrated.md), for the asset milestone). 14 room doors have no physical door ([checklist](knowledge/audit-log/2026-12-15-door-window-registration.md)).
+
+**Suspected:** S2 partial items in barter (not reproducible with current offers; guarded by a test).
+
+**Owner decisions applied (2026-12-16):** [D-003](knowledge/decisions/D-003-pending-owner-decisions.md). Economy values unchanged; balance recommendations not applied.
+
+### Live Studio verification (2026-12-15, build 5f8fff6)
+Tests 1–9, 12 and 13 passed in live Studio (single client and 2–4 client Local Server); results per test and findings in [the live audit](knowledge/audit-log/2026-12-15-0.7.3.1-live-studio.md). Not verified: gamepad/touch (1) and same-player reconnect (11). Test 10: the owner rejected late-arrival observers (lobby model, no joins after start, [D-003](knowledge/decisions/D-003-pending-owner-decisions.md) item 4).
+
+### Final corrections after the live pass (2026-12-16)
+Lobby admission, Offline roster, explicit crew refusal and one reconnect fix. Verified by Lune tests, compile and Rojo build only; **not verified live**. Details and remaining limitations: [the final corrections log](knowledge/audit-log/2026-12-16-0.7.3.1-final-corrections.md). The Shelter tab scrolling issue is left for the UI milestone.
+
+### Studio acceptance (manual)
+1. LMB and RMB near a door, window, pickup and container: nothing happens in the world. E and F work; gamepad X/Y and touch buttons work; the golden outline follows the target.
+2. Window: E opens/closes; F locks (closes first) and unlocks after about 1.2 s; E on a locked or barricaded window is refused.
+3. Build a window barricade in the Dossier: materials consumed, planks and collision appear, window closes. Remove it as host: planks go, no refund. Non-host removal is refused.
+4. Base storage, production, trade and construction refused off the property and during an expedition; allowed on every floor.
+5. Departure only at the gate; return only at the return point; the Dossier shows directions.
+6. Drop items on the upper floor and in the basement: they land on that floor. Drop where there is no floor: refused, item kept.
+7. Two clients on one door: only one lock action at a time; leaving cancels it.
+8. Two clients, one overdue at dawn: only that player is moved and unloaded.
+9. Non-host cannot assign NPCs, send NPC expeditions or spend another player's Energy; a non-host can still contribute their own labor to the host's project.
+10. Late arrival (lobby model): start with two clients, pass Day 0, then join a third. The server removes the third with "This match has already started…"; no survivor, backpack or host change is created and the other two see no roster change. A player who joins during Day 0 plays normally. (In Studio, the removed client's window shows the disconnect message.)
+11. Reconnect: a participant leaves on Day 2 and rejoins. Health, Energy, deprivation and backpack are the same as when they left; they are not a new survivor.
+12. Offline ration: with one participant disconnected at dawn, the host sees them as "Eligible (offline)" and can feed them; they cannot be assigned work while away; an unfed offline survivor still misses the day. In People they stay listed as **Offline**, "Add to crew" is disabled, and a crew that names them is refused with "Crew refused: … is offline" while nobody's Energy is spent.
+13. The Dossier has no door reinforcement button today; the server refuses reinforcement on any room door without a physical door (only front and back doors qualify).
+
+## Previous milestone — 0.7.3 Survival Dossier
 
 Branch `phase/0.7.3-ui-experience` stacks on PR #9 at `9bd280d`. Client-only changes preserve the authored map, remotes, seven-day balance and 14/19 movement. No publish or merge.
 

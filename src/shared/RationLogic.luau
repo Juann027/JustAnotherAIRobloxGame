@@ -37,12 +37,20 @@ export type RationSession = {
 	LastResolvedDay: number,
 }
 
+export type RationFailure = {
+	SurvivorId: string,
+	DisplayName: string,
+	Category: string,
+	Reason: string,
+}
+
 export type ConfirmResult = {
 	Success: boolean,
 	Message: string,
 	FoodConsumed: number,
 	WaterConsumed: number,
 	BoundaryResult: any?,
+	Failures: { RationFailure }?,
 }
 
 function RationLogic.New(): RationSession
@@ -65,9 +73,12 @@ function RationLogic.Reset(session: RationSession)
 	session.LastResolvedDay = 0
 end
 
--- Explicit, consistent eligibility policy:
--- Living, connected (IsPresent), Home-team survivors are eligible for shelter rations.
--- Dead, disconnected, or away-on-expedition survivors are ineligible and receive 0 from shelter stock.
+-- Explicit, consistent eligibility policy (owner decision, 0.7.3.1):
+-- Living Home-team survivors are eligible for shelter rations, including humans who are
+-- temporarily disconnected (the host may still feed them). Dead or away-on-expedition survivors
+-- are ineligible and receive 0 from shelter stock. A disconnected survivor still cannot spend
+-- Energy or perform tasks (SurvivorRegistry.CanSpendEnergy requires IsPresent), and survival
+-- consequences keep applying at dusk whether or not they are connected.
 function RationLogic.GetEligibility(rec: any): (boolean, string)
 	if not rec then
 		return false, "Unknown"
@@ -75,11 +86,11 @@ function RationLogic.GetEligibility(rec: any): (boolean, string)
 	if not rec.Survival or not rec.Survival.IsAlive then
 		return false, "Dead"
 	end
-	if not rec.IsPresent then
-		return false, "Disconnected"
-	end
 	if rec.Team ~= "Home" then
 		return false, "On Expedition"
+	end
+	if not rec.IsPresent then
+		return true, "Eligible (offline)"
 	end
 	return true, "Eligible"
 end
@@ -301,32 +312,35 @@ function RationLogic.ConfirmDistribution(
 		}
 	end
 
-	-- Execute atomic portion consumption in deterministic SurvivorOrder
+	-- Execute portion consumption in deterministic SurvivorOrder.
+	-- S2 (0.7.3.1): a portion that cannot be served is no longer skipped silently; it is reported
+	-- back (Failures + message) so the host knows exactly who went without and why.
 	local foodConsumed = 0
 	local waterConsumed = 0
+	local failures: { RationFailure } = {}
+	local function serve(rec: any, category: string): boolean
+		local cid, eid = invLogic.FindConsumableInShelter(invState, category, catalog, accessFilter)
+		if not cid or not eid then
+			table.insert(failures, { SurvivorId = rec.SurvivorId, DisplayName = rec.DisplayName, Category = category, Reason = "no accessible portion found" })
+			return false
+		end
+		local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, category, catalog)
+		if not ok then
+			table.insert(failures, { SurvivorId = rec.SurvivorId, DisplayName = rec.DisplayName, Category = category, Reason = "portion could not be consumed" })
+		end
+		return ok
+	end
 	for _, sid in ipairs(regState.SurvivorOrder) do
 		local rec = regState.Survivors[sid]
 		local alloc = session.DraftAllocations[sid]
 		if rec and alloc and RationLogic.GetEligibility(rec) then
-			if alloc.Food then
-				local cid, eid = invLogic.FindConsumableInShelter(invState, "Food", catalog, accessFilter)
-				if cid and eid then
-					local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, "Food", catalog)
-					if ok then
-						SurvivalLogic.ConsumeFood(rec.Survival, config.Survival)
-						foodConsumed += 1
-					end
-				end
+			if alloc.Food and serve(rec, "Food") then
+				SurvivalLogic.ConsumeFood(rec.Survival, config.Survival)
+				foodConsumed += 1
 			end
-			if alloc.Water then
-				local cid, eid = invLogic.FindConsumableInShelter(invState, "Water", catalog, accessFilter)
-				if cid and eid then
-					local ok = invLogic.ConsumeItemPortion(invState, "Container", cid, eid, "Water", catalog)
-					if ok then
-						SurvivalLogic.ConsumeWater(rec.Survival, config.Survival)
-						waterConsumed += 1
-					end
-				end
+			if alloc.Water and serve(rec, "Water") then
+				SurvivalLogic.ConsumeWater(rec.Survival, config.Survival)
+				waterConsumed += 1
 			end
 		end
 	end
@@ -342,12 +356,21 @@ function RationLogic.ConfirmDistribution(
 	session.LastResolvedDay = session.DayNumber
 
 	local prefix = if isFallback then "Auto-confirmed (timeout): " else "Dawn rations confirmed: "
+	local message = string.format("%sDistributed %d Food and %d Water portion(s).", prefix, foodConsumed, waterConsumed)
+	if #failures > 0 then
+		local parts = {}
+		for _, f in ipairs(failures) do
+			table.insert(parts, string.format("%s (%s: %s)", f.DisplayName, f.Category, f.Reason))
+		end
+		message ..= " Could not serve: " .. table.concat(parts, ", ") .. "."
+	end
 	return {
 		Success = true,
-		Message = string.format("%sDistributed %d Food and %d Water portion(s).", prefix, foodConsumed, waterConsumed),
+		Message = message,
 		FoodConsumed = foodConsumed,
 		WaterConsumed = waterConsumed,
 		BoundaryResult = boundaryResult,
+		Failures = failures,
 	}
 end
 
