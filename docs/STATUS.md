@@ -22,6 +22,9 @@ Branch `fix/0.7.3.1-technical-stabilization`, stacked on PR #10 (`phase/0.7.3-ui
 
 **Owner decisions applied (2026-12-16):** [D-003](knowledge/decisions/D-003-pending-owner-decisions.md). Economy values unchanged; balance recommendations not applied.
 
+### Live Studio verification (2026-12-15, build 5f8fff6)
+Tests 1–9, 12 and 13 passed in live Studio (single client and 2–4 client Local Server); results per test and findings in [the live audit](knowledge/audit-log/2026-12-15-0.7.3.1-live-studio.md). Not verified: gamepad/touch (1) and same-player reconnect (11). Test 10: the owner rejected late-arrival observers (lobby model, no joins after start, [D-003](knowledge/decisions/D-003-pending-owner-decisions.md) item 4); not yet implemented.
+
 ### Studio acceptance (manual)
 1. LMB and RMB near a door, window, pickup and container: nothing happens in the world. E and F work; gamepad X/Y and touch buttons work; the golden outline follows the target.
 2. Window: E opens/closes; F locks (closes first) and unlocks after about 1.2 s; E on a locked or barricaded window is refused.

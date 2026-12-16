@@ -23,6 +23,8 @@ tags: [incident]
 
 **Verification.** Lune tests: early, foreign, wrong-token and repeated completions rejected; stale expiry frees the target without locking. Two clients on one door need Studio.
 
+**Live Studio (2026-12-15, build 5f8fff6).** Two clients on the front door: while Player1 was locking, Player2 got "Front Door is already being used by another survivor"; Player1's lock completed. Player1 then started an unlock and walked away: "Lock interaction interrupted.", state unchanged. See [[audit-log/2026-12-15-0.7.3.1-live-studio]].
+
 **Prevention rule.** Never commit a client-reported success; the server times and completes the action.
 
 **Related.** [[incidents/INC-2026-12-15-10-window-state-machine]]

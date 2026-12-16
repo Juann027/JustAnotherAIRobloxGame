@@ -13,6 +13,7 @@ File name kept for stable links; every item below is now decided.
 2. A Damaged barricade still protects; its resistance should be lower once threats return. An Unusable barricade gives no protection.
 3. A locked window without a barricade is not automatically safe against future supernatural threats.
 4. Participation locks after Day 0. Existing participants can reconnect with their state; new players do not become active survivors after the lock (they observe until the match restarts).
+   **Revised by the owner, 2026-12-15 (during live verification):** no late arrivals at all. The game works like a lobby: whoever is in the lobby when the match starts plays, and nobody from outside can join after the match begins (no observer mode). The 0.7.3.1 build still admits late players as observers; changing that is pending owner approval. See [[audit-log/2026-12-15-0.7.3.1-live-studio]].
 5. Permission split stays: humans control their own labor; the host controls NPCs, recruitment, ration distribution and major structural upgrades. Voluntary cooperative labor stays possible.
 6. Living Home-team survivors who are disconnected can still receive food and water from the host. While absent they cannot spend Energy or do tasks. Disconnecting gives no free resources, does not prevent survival consequences and does not reset survivor state.
 7. Door reinforcement is unavailable for room doors without a registered physical door until the environment integration milestone.

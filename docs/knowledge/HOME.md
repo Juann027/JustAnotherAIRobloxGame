@@ -34,6 +34,7 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 
 ## Status words
 - **fixed-verified**: an automated test reproduces the defect and passes after the fix.
+- **fixed-verified-live**: the behaviour was exercised in a live Studio playtest (single or multi-client) and passed; see the incident's Live Studio paragraph.
 - **fixed-awaiting-studio**: code changed and logic tested, but the behaviour needs a live Studio or multi-client check.
 - **open**: confirmed, not fixed. **suspected**: not confirmed.
 

@@ -23,6 +23,8 @@ tags: [incident]
 
 **Verification.** Lune test: two travellers, only the overdue one is returned; a survivor at home is untouched. The server loop needs a two-client Studio check.
 
+**Live Studio (2026-12-15, build 5f8fff6).** Two clients (Local Server): Player2 stayed at the suburb past night. At the Day 4 dawn only Player2 was returned (-25 HP) and their backpack (toolbox, scrap, planks, nails) went to base storage; Player1, at home, kept the same position. See [[audit-log/2026-12-15-0.7.3.1-live-studio]].
+
 **Prevention rule.** Logic functions return the exact set they changed; the server acts only on that set.
 
 **Related.** [[incidents/INC-2026-12-15-02-expedition-remote-travel]]
