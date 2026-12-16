@@ -1683,6 +1683,77 @@ runTest("0.7.4a shelf layout: deterministic, inside the shelf, under the clearan
 	assertEq(AssetFit.TileCount(1, 3), 1, "at least one cabinet")
 end)
 
+-- Live check 2026-12-16: sibling decor volumes share one full name, so every household facing got the
+-- same seed and layout, and 10 of the 55 models never reached a shelf. The seed now includes the
+-- volume's position, and the generator stays exact in double precision.
+runTest("0.7.4a shelf variety: same-named volumes differ and every fitting pool model reaches a shelf", function()
+	local roblox = require("@lune/roblox")
+	local MapKit = require("../src/server/Map/MapKit")
+	local ShelterMap = require("../src/server/Map/ShelterMap")
+	local SupermarketMap = require("../src/server/Map/SupermarketMap")
+	local AssembleMap = require("../src/server/Map/AssembleMap")
+	local Kit = MapKit({ Instance = roblox.Instance, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, Enum = roblox.Enum, UDim2 = roblox.UDim2, Font = roblox.Font })
+	local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
+	-- Parent it like the live place so GetFullName() (part of the seed) matches what clients compute.
+	local ws = roblox.Instance.new("Folder")
+	ws.Name = "Workspace"
+	map.Parent = ws
+	local FRONTS = { ["-Z"] = { 0, 0, -1 }, ["+Z"] = { 0, 0, 1 }, ["-X"] = { -1, 0, 0 }, ["+X"] = { 1, 0, 0 } }
+	local placedByPool, fitsByPool, seeds = {}, {}, {}
+	local duplicateSeeds = 0
+	local emptyWithFit = 0
+	local plannedTotal = 0
+	for _, v in map:GetDescendants() do
+		local pool = v:GetAttribute("DecorPool")
+		if typeof(pool) == "string" and v:IsA("BasePart") then
+			local f = FRONTS[tostring(v:GetAttribute("DecorFront") or "-Z")] or FRONTS["-Z"]
+			local alongX = math.abs(f[1]) < 0.5
+			local length = if alongX then v.Size.X else v.Size.Z
+			local depth = if alongX then v.Size.Z else v.Size.X
+			local cl = v:GetAttribute("DecorClearance")
+			local clearance = if typeof(cl) == "number" then cl else v.Size.Y
+			local models = {}
+			for _, name in ipairs(AssetRegistry.Pool(pool)) do
+				local w, h, d = AssetRegistry.SizeStuds(name, Config.Assets)
+				table.insert(models, { Name = name, W = w, D = d, H = h })
+				if h <= clearance and d <= depth and w <= length then
+					fitsByPool[pool] = fitsByPool[pool] or {}
+					fitsByPool[pool][name] = true
+				end
+			end
+			local p = v.CFrame.Position
+			local seed = AssetFit.VolumeSeed(v:GetFullName(), p.X, p.Y, p.Z)
+			if seeds[seed] then
+				duplicateSeeds += 1
+			end
+			seeds[seed] = true
+			local plan = AssetFit.PlanShelf({ Length = length, Depth = depth, Clearance = clearance, Models = models, Seed = seed, Gap = Config.Assets.ShelfDecorGap, MaxRows = Config.Assets.ShelfDecorMaxRows })
+			plannedTotal += #plan
+			local anyFit = false
+			for _, m in ipairs(models) do
+				if m.H <= clearance and m.D <= depth and m.W <= length then
+					anyFit = true
+				end
+			end
+			if anyFit and #plan == 0 then
+				emptyWithFit += 1
+			end
+			placedByPool[pool] = placedByPool[pool] or {}
+			for _, item in ipairs(plan) do
+				placedByPool[pool][item.Name] = true
+			end
+		end
+	end
+	assertEq(duplicateSeeds, 0, "every decor volume gets its own seed")
+	assertEq(emptyWithFit, 0, "a volume that some model fits is never left empty")
+	assertTrue(plannedTotal <= Config.Assets.MaxShelfDecorModels, "shelf decor budget covers every volume (" .. plannedTotal .. " planned)")
+	for pool, names in pairs(fitsByPool) do
+		for name in pairs(names) do
+			assertTrue(placedByPool[pool] and placedByPool[pool][name] == true, "pool " .. pool .. " places " .. name)
+		end
+	end
+end)
+
 runTest("0.7.4a map: owner pivots and shelf decor volumes are authored, decor is never loot", function()
 	local roblox = require("@lune/roblox")
 	local MapKit = require("../src/server/Map/MapKit")

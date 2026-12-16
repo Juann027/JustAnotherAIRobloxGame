@@ -30,19 +30,25 @@ So the one step left is the Studio 3D import. Everything after it is scripted.
 - With nothing imported, every lookup returns nil and the game looks exactly like 0.7.3.1.
 
 ## Handoff: Studio import (Claude Code with Studio)
-1. Check out `phase/0.7.4a-asset-infrastructure`, `rojo serve`, connect, open the place.
-2. **File → Import 3D**, select the 55 `.fbx` under `assets/source/owner/Survival_Horror_Assets_Roblox/` (by batch is fine). Settings from the owner's `LEIA-ME.txt`: units **Meters**, **Anchored** on, **Merge Meshes off** (hinged parts must stay separate), insert in Workspace. This uploads the meshes to the account that owns the place: ask the owner before the first upload.
-3. Paste `tools/studio/stage_owner_imports.lua` into the Command Bar. It moves the models into `ServerStorage.OwnerAssetsStaging` and lists missing names. Do **not** import into `ReplicatedStorage.OwnerAssets`: Rojo owns that folder and a live sync removes anything that is not a file.
-4. Right-click `ServerStorage.OwnerAssetsStaging` → **Save to File…** → e.g. `/tmp/owner_import.rbxm`.
-5. `lune run tools/assets/split_owner_assets.luau /tmp/owner_import.rbxm` → writes `assets/roblox/OwnerAssets/<batch>/<Name>.rbxm`, strips scripts and prompts, refuses MeshParts without a MeshId. Then `lune run tools/assets/status_table.luau` to refresh the status table.
-6. Let Rojo sync, delete the staging folder, press Play and check, in this order:
+Done on 2026-12-16 (see "What was done" below). Steps, for a re-import or new batches:
+1. Check out `phase/0.7.4a-asset-infrastructure`. Sync with the Rojo plugin (installed with `rojo plugin install`), or skip live sync: `rojo build default.project.json -o build/owner_import.rbxl` and open that file in Studio. Rokit has no manifest here, so call Rojo and Lune by their full path under `~/.rokit/tool-storage/`.
+2. **File → Import 3D**, select the `.fbx` under `assets/source/owner/Survival_Horror_Assets_Roblox/`. In the import queue, use one preset for every file (the one used was called "OwnerAssets"): scale unit **Meters** ("Medidor"), **Anchored** on, **Merge Meshes off** (hinged parts must stay separate), insert in Workspace. Set it as the default before adding the files so every row uses it. This uploads the meshes to the account that owns the place: ask the owner before the first upload.
+3. Run `tools/studio/stage_owner_imports.lua` in the Command Bar. It moves the models into `ServerStorage.OwnerAssetsStaging` and lists missing names. Do **not** import into `ReplicatedStorage.OwnerAssets`: Rojo owns that folder and a live sync removes anything that is not a file.
+4. Save the place to a local `.rbxl` (or the staging folder to a `.rbxm`).
+5. `lune run tools/assets/split_owner_assets.luau <file.rbxl|.rbxm>` → writes `assets/roblox/OwnerAssets/<batch>/<Name>.rbxm`, strips scripts and prompts, refuses MeshParts without a MeshId. Then `lune run tools/assets/status_table.luau`, and update its `LIVE` table after the Play check.
+6. Rebuild or sync, press Play and check, in this order:
    - Sofa `A05_01_Sofa` in the living room faces into the room. If it faces the wall, set `Config.Assets.ImportFrontYawDegrees = 0` and replay (one setting for all models).
-   - Supermarket: gondolas show products (the coloured boxes disappear), the 24 loot items are the owner's models, E collects them, the golden outline is on the model.
-   - Inventory: slots show a 3D preview for the 13 mapped items.
-   - Shelter: fridge, food cabinet, kitchen counter, couch, beds, tables, chairs, bookshelf, wardrobe, TV, VHS, radio, phone, clock (hands move with in-game time), floor lamp.
-   - Output: `[OwnerAssets] N map spots dressed; 0 registered models not imported yet`.
+   - Supermarket: gondolas show products (the coloured boxes disappear), the loot items are the owner's models, E collects them, the golden outline is on the model.
+   - Inventory: slots show a 3D preview for the mapped items.
+   - Shelter: fridge, food cabinet, kitchen counter, couch, beds, tables, chairs, bookshelf, wardrobe, TV, VHS, radio, phone, clock, floor lamp.
+   - Output: `[OwnerAssets] N map spots dressed; 0 registered models not imported yet` and `[InteractionDiagnostics] build <version>: 0 finding(s)`.
 7. Commit `assets/roblox/OwnerAssets/**` and the refreshed status table on the same branch.
 
-Size budget: shelf decor is capped at `Config.Assets.MaxShelfDecorModels = 1400` clones per client. If the supermarket feels heavy, lower that number or set `ShelfDecorMaxRows = 1`.
+Size budget: shelf decor is capped at `Config.Assets.MaxShelfDecorModels = 2900` clones per client, one row deep (`ShelfDecorMaxRows = 1`). The current map plans 2725 models live (2786 with the level 2 shelter shelves); a Lune test fails if the plan grows past the cap. 2725 placed ran at about 60 FPS in Studio.
+
+## What was done (2026-12-16)
+- 55 FBX imported in Studio with the owner's OK; 160 MeshParts, all textured; asset ids generated by Studio.
+- `stage_owner_imports.lua` fix: its "not inside a model" check always failed, because `Workspace` is a Model in the engine, so it moved 0 models. It now stops at `workspace`.
+- Live result: 53 of 55 integrated, 2 blocked (too tall for any equipment shelf). Per model: [OWNER_ASSET_STATUS](assets/OWNER_ASSET_STATUS.md).
 
 Mouse report: before or after the import, read the `[InteractionDiagnostics]` lines in Output and follow [INC-2026-12-16-13](knowledge/incidents/INC-2026-12-16-13-mouse-collects-pickups.md).

@@ -45,13 +45,29 @@ local function managedRoots(): { Instance }
 	return roots
 end
 
+-- Scripts the engine itself copies into StarterPlayerScripts at Play (default camera, controls and
+-- character sounds). Live check 2026-12-16: these were the only 44 "findings" in a clean place.
+local ENGINE_PLAYER_SCRIPTS = { PlayerModule = true, PlayerScriptsLoader = true, RbxCharacterSounds = true }
+
+local function isEngineDefault(inst: Instance): boolean
+	local sps = StarterPlayer:FindFirstChild("StarterPlayerScripts")
+	if not sps then
+		return false
+	end
+	local node: Instance? = inst
+	while node and node.Parent ~= sps do
+		node = node.Parent
+	end
+	return node ~= nil and ENGINE_PLAYER_SCRIPTS[node.Name] == true
+end
+
 local function isManaged(inst: Instance, roots: { Instance }): boolean
 	for _, root in ipairs(roots) do
 		if inst == root or inst:IsDescendantOf(root) then
 			return true
 		end
 	end
-	return false
+	return isEngineDefault(inst)
 end
 
 export type Finding = { Kind: string, Path: string }

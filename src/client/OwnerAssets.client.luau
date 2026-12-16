@@ -89,7 +89,7 @@ local function dressVolume(volume: BasePart): boolean
 		Depth = depth,
 		Clearance = clearance,
 		Models = models,
-		Seed = AssetFit.Seed(volume:GetFullName()),
+		Seed = AssetFit.VolumeSeed(volume:GetFullName(), volume.Position.X, volume.Position.Y, volume.Position.Z),
 		Gap = cfg.ShelfDecorGap,
 		MaxRows = cfg.ShelfDecorMaxRows,
 		MaxItems = budget,

@@ -25,6 +25,15 @@ tags: [incident, assets, visuals]
 
 **Progress (0.7.4a, branch `phase/0.7.4a-asset-infrastructure`).** The 55 FBX are in the repository unchanged (`assets/source/owner/`), measured into a generated manifest, registered with their ItemIds, AssetKeys and shelf pools, and wired into the map (72 new marker parts), pickups, dropped items, expedition loot, supermarket shelf decor, shelter furniture and inventory previews. Status per model: [OWNER_ASSET_STATUS](../../assets/OWNER_ASSET_STATUS.md) (55 prepared, 0 imported). The Studio import itself is still needed: MeshParts need uploaded asset ids, which the cloud environment cannot create ([ASSET_IMPORT](../../ASSET_IMPORT.md)). Status stays open until the models are seen in Studio.
 
+**Import (0.7.4a, Studio, 2026-12-16, with the owner's OK for the uploads).** All 55 FBX were imported in Studio with the "OwnerAssets" preset (meters, anchored, meshes not merged). Studio uploaded the meshes and textures and generated the asset ids; none was typed by hand. Result: 160 MeshParts, all textured. `stage_owner_imports.lua` first moved 0 models, because `Workspace` is itself a Model in the engine; it was fixed, then moved 55. `split_owner_assets.luau` wrote 55 `.rbxm` files with 0 blocked.
+
+**Live result (Play in Studio, client view).** 53 of 55 models in the world, 33 map spots dressed, 428 of 430 shelf volumes dressed. Four layout bugs blocked models from reaching the shelves and were fixed with tests:
+- the shelf budget (1400, two rows) ran out after 99 volumes;
+- same-named sibling volumes shared one seed, and the old generator lost precision in doubles, so every household shelf got the same products (`AssetFit.VolumeSeed`, Park–Miller);
+- a "ransacked" gap could come before the first product and empty a short shelf;
+- one cluster of backpacks filled a whole equipment shelf, so the sleeping bag never appeared (shuffled bag, cluster capped at a third of the shelf).
+Two models are blocked: `A04_02_AdvancedBackpack` (1.97 studs) and `A04_09_TravelerPack` (2.12 studs) are taller than every equipment shelf (1.90). They need a taller shelf or another scale (owner/visual decision). Details per model: [OWNER_ASSET_STATUS](../../assets/OWNER_ASSET_STATUS.md). Status stays in-progress only for those two.
+
 **Prevention rule.**
 - Before creating a placeholder or replacement model, inspect the owner's asset library and use the supplied model when one exists.
 - Record each import blocker explicitly (what is needed, from whom) in STATUS and as an owner request.

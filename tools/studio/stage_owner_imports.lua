@@ -7,8 +7,19 @@ local staging = SS:FindFirstChild("OwnerAssetsStaging") or Instance.new("Folder"
 staging.Name = "OwnerAssetsStaging"
 staging.Parent = SS
 local moved = 0
+-- Workspace itself is a Model (WorldRoot), so look for a Model ancestor below Workspace only.
+local function insideModel(inst)
+	local p = inst.Parent
+	while p and p ~= workspace do
+		if p:IsA("Model") then
+			return true
+		end
+		p = p.Parent
+	end
+	return false
+end
 for _, inst in ipairs(workspace:GetDescendants()) do
-	if inst.Parent and string.match(inst.Name, "^A0%d_%d%d_%w+$") and (inst:IsA("Model") or inst:IsA("MeshPart")) and not inst:FindFirstAncestorWhichIsA("Model") then
+	if inst.Parent and string.match(inst.Name, "^A0%d_%d%d_%w+$") and (inst:IsA("Model") or inst:IsA("MeshPart")) and not insideModel(inst) then
 		local model = inst
 		if inst:IsA("MeshPart") then
 			model = Instance.new("Model")
