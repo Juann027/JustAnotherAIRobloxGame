@@ -834,7 +834,7 @@ Config.Assets = {
 	-- Client-side shelf dressing in the supermarket (purely decorative, never collectible)
 	ShelfDecorEnabled = true,
 	-- Live check 2026-12-16: with two rows and 1400 the budget ran out after 99 of 430 volumes and the
-	-- rest kept their coloured boxes. At one row the live map plans 2725 models, 2786 with the Lv2
+	-- rest kept their coloured boxes. At one row the live map plans 2730 models, 2791 with the Lv2
 	-- shelter shelves (personal pool); a test keeps the plan under this cap. 2700 placed ran at ~60 FPS.
 	MaxShelfDecorModels = 2900,
 	ShelfDecorGap = 0.06,

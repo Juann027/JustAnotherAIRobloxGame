@@ -4,12 +4,12 @@ Gerado por `lune run tools/assets/status_table.luau`. As colunas "integrado" e "
 
 **Legenda.** *disponível*: o FBX original está no repositório, sem uso no jogo ainda. *preparado*: registrado em `src/shared/Assets/AssetRegistry.luau`, ligado ao mapa, aos itens e às prateleiras. *importado*: o `.rbxm` com MeshParts enviadas existe; ainda precisa ser conferido no Studio. *integrado*: o cliente teve o modelo no mundo durante um Play no Studio (num item coletável, num ponto do mapa ou numa prateleira). *bloqueado*: não dá para seguir sem uma decisão ou ação de alguém.
 
-**Resumo (checagem ao vivo de 2026-12-16).** 55 importados pelo Studio (ids de asset gerados pelo próprio Studio na conta do dono, nenhum inventado), **53 integrados**, **2 bloqueados**. Como foi conferido:
+**Resumo (checagem ao vivo de 2026-12-16).** 55 importados pelo Studio (ids de asset gerados pelo próprio Studio na conta do dono, nenhum inventado) e **55 integrados**. As duas mochilas altas (`A04_02_AdvancedBackpack`, 1,97 stud; `A04_09_TravelerPack`, 2,12) estavam bloqueadas porque nenhuma prateleira de equipamento tinha altura útil para elas (1,90); por decisão do dono, as duas estantes de equipamento do depósito do abrigo passaram de 7 para 8,2 studs (2,30 de altura útil por nível). Como foi conferido:
 
-- Contagem no cliente em Play (`build/owner_synced.rbxl`): 53 dos 55 modelos estavam no mundo; 33 pontos do mapa vestidos; 428 de 430 volumes de prateleira vestidos com 2725 modelos; cerca de 60 FPS e pior quadro de 19,6 ms em 3 s.
-- Vistos em captura de tela: corredores de enlatados, bebidas/água e salgadinhos; prateleira de equipamento (mochilas douradas e sacos de dormir); sofá virado para a sala; cozinha (geladeira, mesa, cadeira); canto da TV (escuro, mas no lugar); a caixa de pregos no supermercado com o contorno de foco.
+- Contagem no cliente em Play (`build/owner_synced.rbxl`): 55 dos 55 modelos estavam no mundo; 33 pontos do mapa vestidos; 428 de 430 volumes de prateleira vestidos com 2730 modelos; 53–60 FPS conforme a vista da câmera (pior quadro entre 19,6 e 32,7 ms).
+- Vistos em captura de tela: corredores de enlatados, bebidas/água e salgadinhos; as duas estantes de equipamento mais altas no depósito do abrigo, com mochilas, lanternas e rádios, sem cobrir a janela; sofá virado para a sala; cozinha (geladeira, mesa, cadeira); canto da TV (escuro, mas no lugar); a caixa de pregos no supermercado com o contorno de foco.
 - Os outros modelos foram confirmados pela contagem, não um por um na tela.
-- Os 2 volumes vazios são as prateleiras de equipamento com 0,55 stud de altura útil: nenhum modelo cabe nelas.
+- Os 2 volumes vazios são o tampo das estantes de equipamento (0,55 stud de altura útil): nenhum modelo cabe neles.
 - As prateleiras `personal` (8) estão nos quartos de nível 2 do abrigo (sala de jantar e escritório); só aparecem depois da melhoria do cômodo, então não foram vistas ao vivo. Os modelos delas também estão nas prateleiras `household`, onde foram vistos.
 
 As contagens entre parênteses são quantos volumes de prateleira usam aquele grupo (pool). Coletáveis que também aparecem nas prateleiras são só decoração lá: sem prompt, sem ItemId, sem colisão, sem foco, criados no cliente. A quantidade de loot (24 slots no supermercado) e a economia não mudam.
@@ -45,14 +45,14 @@ Pré-visualização de todos os modelos (render Cycles dos FBX originais, frente
 | A03_09_MetalScrap | A03 | Coletável | item `metal_scrap` (onde o item aparece no mundo + prévia no inventário) | integrado (visto no Studio em 2026-12-16) |
 | A03_10_Rope | A03 | Decoração | prateleiras: hardware (25), household (72) | integrado (visto no Studio em 2026-12-16) |
 | A04_01_BasicBackpack | A04 | Equipamento | prateleiras: equipment (8) | integrado (visto no Studio em 2026-12-16) |
-| A04_02_AdvancedBackpack | A04 | Equipamento | prateleiras: equipment (8) | **bloqueado**: 1,97 stud de altura; as 6 prateleiras de equipamento com altura útil têm 1,90 (as outras 2 têm 0,55). Precisa de uma prateleira mais alta ou de outra escala. |
+| A04_02_AdvancedBackpack | A04 | Equipamento | prateleiras: equipment (8) | integrado (visto no Studio em 2026-12-16) |
 | A04_03_Flashlight | A04 | Decoração | prateleiras: household (72) | integrado (visto no Studio em 2026-12-16) |
 | A04_04_Lantern | A04 | Equipamento | prateleiras: equipment (8); suporte a animação: Hinges | integrado (visto no Studio em 2026-12-16) |
 | A04_05_FirstAidKit | A04 | Decoração | prateleiras: pharmacy (15); suporte a animação: Hinges | integrado (visto no Studio em 2026-12-16) |
 | A04_06_Battery | A04 | Decoração | prateleiras: household (72), pharmacy (15) | integrado (visto no Studio em 2026-12-16) |
 | A04_07_WalkieTalkie | A04 | Decoração | prateleiras: household (72), equipment (8) | integrado (visto no Studio em 2026-12-16) |
 | A04_08_SleepingBag | A04 | Equipamento | prateleiras: equipment (8) | integrado (visto no Studio em 2026-12-16) |
-| A04_09_TravelerPack | A04 | Equipamento | prateleiras: equipment (8) | **bloqueado**: 2,12 stud de altura; as 6 prateleiras de equipamento com altura útil têm 1,90 (as outras 2 têm 0,55). Precisa de uma prateleira mais alta ou de outra escala. |
+| A04_09_TravelerPack | A04 | Equipamento | prateleiras: equipment (8) | integrado (visto no Studio em 2026-12-16) |
 | A04_10_MilitaryBackpack | A04 | Equipamento | prateleiras: equipment (8) | integrado (visto no Studio em 2026-12-16) |
 | A04_11_GoldenBackpack | A04 | Equipamento | prateleiras: equipment (8) | integrado (visto no Studio em 2026-12-16) |
 | A05_01_Sofa | A05 | Móvel | `prop_furniture_couch` (1 no mapa) | integrado (visto no Studio em 2026-12-16) |

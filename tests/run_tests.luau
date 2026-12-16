@@ -1752,6 +1752,18 @@ runTest("0.7.4a shelf variety: same-named volumes differ and every fitting pool 
 			assertTrue(placedByPool[pool] and placedByPool[pool][name] == true, "pool " .. pool .. " places " .. name)
 		end
 	end
+	-- every shelf model fits at least one volume of one of its pools (the two tall backpacks did not)
+	for _, e in ipairs(AssetRegistry.Entries) do
+		if e.Pools then
+			local fitsSomewhere = false
+			for _, pool in ipairs(e.Pools) do
+				if fitsByPool[pool] and fitsByPool[pool][e.ModelName] then
+					fitsSomewhere = true
+				end
+			end
+			assertTrue(fitsSomewhere, e.ModelName .. " fits a shelf of its pools")
+		end
+	end
 end)
 
 runTest("0.7.4a map: owner pivots and shelf decor volumes are authored, decor is never loot", function()

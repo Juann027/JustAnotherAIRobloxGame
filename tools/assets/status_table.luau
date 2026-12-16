@@ -30,10 +30,7 @@ end
 -- when the client actually had it in the world: on a pickup, a map spot or a shelf.
 local LIVE = {
   Date = "2026-12-16",
-  Blocked = {
-    A04_02_AdvancedBackpack = "1,97 stud de altura; as 6 prateleiras de equipamento com altura útil têm 1,90 (as outras 2 têm 0,55). Precisa de uma prateleira mais alta ou de outra escala.",
-    A04_09_TravelerPack = "2,12 stud de altura; as 6 prateleiras de equipamento com altura útil têm 1,90 (as outras 2 têm 0,55). Precisa de uma prateleira mais alta ou de outra escala.",
-  },
+  Blocked = {},
 }
 local kindPt = { Collectible = "Coletável", Decor = "Decoração", Furniture = "Móvel", Electronics = "Eletrônico", Equipment = "Equipamento" }
 print("| Modelo | Lote | Tipo | Onde aparece no jogo | Status |")

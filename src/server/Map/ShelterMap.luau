@@ -540,8 +540,10 @@ return function(Kit, parent)
 	-- STORAGE ROOM (storage_room / base_storage, X[8,32] Z[10,24])
 	local storage = states("storage_room")
 	local STORAGE_SHELF_X = { 13, 26.5 }
+	-- 8.2 studs tall (owner decision 2026-12-16): each level clears 2.3 studs, room for the tallest
+	-- owner backpack (A04_09_TravelerPack, 2.12). The window between the two shelves is untouched.
 	for _, sx in ipairs(STORAGE_SHELF_X) do
-		P.shelf(storage.Lv1, at(sx, GY, 22.6, 0), 6, 7, 1.8, 4, C.Metal, nil, "equipment")
+		P.shelf(storage.Lv1, at(sx, GY, 22.6, 0), 6, 8.2, 1.8, 4, C.Metal, nil, "equipment")
 	end
 	P.shelf(storage.Lv1, at(30.6, GY, 14.5, 90), 6, 7, 1.8, 4, C.Metal)
 	P.crate(storage.Lv1, at(25, GY, 12.2), V(2.6, 2, 2.2))

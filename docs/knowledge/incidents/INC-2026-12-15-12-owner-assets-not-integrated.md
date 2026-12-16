@@ -2,7 +2,7 @@
 id: INC-2026-12-15-12
 date: 2026-12-16
 milestone: "0.7.1 → 0.7.3"
-status: in-progress
+status: fixed-verified
 certainty: confirmed
 agent: not attributable from Git (see agents/README)
 origin: "assets first recorded in fec76ec (0.7.1, A06 complete); import plan only in 9bd280d (0.7.2); 0.7.3 (496d05c) staged keycaps only"
@@ -32,7 +32,7 @@ tags: [incident, assets, visuals]
 - same-named sibling volumes shared one seed, and the old generator lost precision in doubles, so every household shelf got the same products (`AssetFit.VolumeSeed`, Park–Miller);
 - a "ransacked" gap could come before the first product and empty a short shelf;
 - one cluster of backpacks filled a whole equipment shelf, so the sleeping bag never appeared (shuffled bag, cluster capped at a third of the shelf).
-Two models are blocked: `A04_02_AdvancedBackpack` (1.97 studs) and `A04_09_TravelerPack` (2.12 studs) are taller than every equipment shelf (1.90). They need a taller shelf or another scale (owner/visual decision). Details per model: [OWNER_ASSET_STATUS](../../assets/OWNER_ASSET_STATUS.md). Status stays in-progress only for those two.
+Two models were then blocked: `A04_02_AdvancedBackpack` (1.97 studs) and `A04_09_TravelerPack` (2.12 studs) were taller than every equipment shelf (1.90). The owner chose a taller shelf: the two equipment shelves in the shelter storage room went from 7 to 8.2 studs (2.30 per level), and a test checks that every shelf model fits a volume of its pools. Live after that: **55 of 55** in the world. Details per model: [OWNER_ASSET_STATUS](../../assets/OWNER_ASSET_STATUS.md).
 
 **Prevention rule.**
 - Before creating a placeholder or replacement model, inspect the owner's asset library and use the supplied model when one exists.
