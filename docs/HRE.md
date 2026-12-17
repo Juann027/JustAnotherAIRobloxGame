@@ -1,0 +1,74 @@
+# Horror Render Engine • protótipo visual 0.1
+
+Base do PR #13, fb7b7fe. O objetivo artístico é separar calor externo, luz doméstica envelhecida, noite fria e fluorescência de mercado. Preservar a leitura de portas, alimentos, silhuetas e alertas vermelhos. As cores são propostas originais para o mapa do projeto. O protótipo usa efeitos nativos, sem shaders arbitrários ou ativos externos novos.
+
+## Operação
+
+Na branch prototype/hre-visual-lab, execute `rojo serve default.project.json`, conecte uma cópia de testes no Studio e inicie Play. Prefira uma sessão solo no abrigo, fora de menus. A HRE inicia ativa no Studio e desligada fora dele. O mapa, horários, remotes, economia, materiais e regras de partida continuam sob controle do projeto.
+
+| Tecla no Studio | Resultado |
+|---|---|
+| J | Entra ou sai da sala de estar existente, com câmera fixa. Inicia em B. Uma câmera Scriptable já ocupada impede a entrada. |
+| K | Alterna A (jogo original) e B (HRE) na sala ou na visão normal. |
+| L | Na sala, alterna Interior, Day, Night e Supermarket. |
+| P | Alterna Low, Medium, High e Ultra. |
+
+O Output mostra perfil, A/B e qualidade. O laboratório congela a oscilação da lâmpada e aplica o perfil imediatamente. O personagem continua onde estava e a partida continua correndo. Evite movimento ou interações durante a captura. J restaura a vista. A remoção do personagem encerra o laboratório. Se o mapa remoto estiver descarregado por streaming, faça o ensaio já no abrigo.
+
+## Contrato de integração
+
+- O HUD publica apenas a fase do StateSync no atributo local HREPhase. Uma única assinatura atende aos dois sistemas. O cliente não envia informações ao servidor.
+- HREProfiles lê Config.Shelter.Rooms e World.ShelterOrigin, como WorldBuilder. Usa a posição do HumanoidRootPart nas caixas dos quartos, sem Garden e WaterCollector. Em interseções vence a primeira caixa da configuração. Corredores sem caixa usam o exterior.
+- HorrorRender cria ColorCorrectionEffect e BloomEffect locais em Lighting. As correções se acumulam com as do GameManager. Cada canal converge em cerca de 0,75 s até 95% do destino. O relógio, a atmosfera e os efeitos originais permanecem ativos em A e B. Não há alteração de ClockTime para simular a noite.
+- Apenas uma luz auxiliar local, sem colisão, consulta ou toque. No abrigo fica junto ao teto do cômodo ativo. No mercado aproxima a luminária mais próxima por uma grade de 12 studs, altura 10. O deslocamento entre células pode ser perceptível. A intensidade varia suavemente entre 94% e 100%. Sem vínculo com eletricidade, ameaças ou progressão.
+- A vinheta usa quatro gradientes. Linhas horizontais estáticas simulam vídeo analógico em High e Ultra. Não há ruído de filme, distorção UV ou LUT. A camada fica atrás do HUD.
+- HREEnabled (booleano), HREQuality (string) e HREReducedMotion (booleano) são atributos locais de Players.LocalPlayer. Exemplo no cliente para ativar em teste privado fora do Studio.
+
+```lua
+local player = game:GetService("Players").LocalPlayer
+player:SetAttribute("HREQuality", "High")
+player:SetAttribute("HREReducedMotion", true)
+player:SetAttribute("HREEnabled", true)
+```
+
+Redução de movimento do Dossier ou do atributo elimina a oscilação e a interpolação. As preferências duram a sessão. Sem menu adicional ou persistência. Para desativar, saia do laboratório e defina HREEnabled como false.
+
+## Direção de cor
+
+| Seleção automática em ordem | Perfil | RGB multiplicativo | Objetivo visual |
+|---|---|---|---|
+| Sem fase ou MatchEnd | Desligado | — | Preservar apresentação original |
+| DayZero | Supermarket | 223 244 215 | Branco fluorescente puxando para verde, mantendo rótulos legíveis |
+| Dentro do abrigo | Interior | 255 241 202 | Lâmpada âmbar sobre madeira e papel manchado |
+| Night no exterior | Night | 202 226 239 | Sombras frias com leve elevação dos escuros |
+| Demais estados externos | Day | 255 237 207 | Sol de tom palha, contraste moderado |
+
+A noite no interior conserva o perfil Interior sobre a iluminação noturna do servidor. Ajuste os valores em src/shared/HREProfiles.luau.
+
+| Qualidade | Limite de atualizações/s | Bloom adicional | Linhas | Sombra auxiliar |
+|---|---:|---|---:|---|
+| Low (toque) | 10 | não | 0 | não |
+| Medium (demais) | 15 | sim | 0 | não |
+| High | 24 | sim | 80 | não |
+| Ultra | 30 | sim | 120 | sim |
+
+Os limites regulam o script, sem fixar FPS ou qualidade do motor.
+
+## Critérios de aceitação no Studio
+
+1. Capture A e B com J e K, mesma fase estável, resolução e qualidade. Aguarde o fim da transição do servidor. Compare janela, aviso na parede, textura do piso e detalhes na sombra. Repita L e K em cada perfil. O ensaio mede somente o acréscimo da HRE.
+2. Na visão normal teste o mercado no Dia 0, a entrada e saída da sala, transição para a noite e encerramento. Verifique avisos de ameaça, mudança de grade, degraus de brilho e contornos no HUD. Confira se não surgem erros no Output.
+3. Alterne dez vezes, reinicie o personagem e conte os efeitos. Máximo de um HREGrade, um HREBloom e uma HRELocalFill por cliente. Em A nenhum deles deve permanecer na cena. Confira controles e câmera após sair.
+4. Com dois clientes, alterne K em apenas um. Confirme que o outro mantém iluminação e fase. Teste redução de movimento e configurações em aparelho com toque.
+5. Meça tempo de quadro mediano e p95 em 30 s por modo, após aquecimento, no mesmo hardware e trajeto. Registre dispositivo, qualidade Roblox, preset, fase e resolução. Se o custo prejudicar o aparelho alvo, reduza linhas e sombras antes de ajustar cores.
+
+## Verificação reproduzível
+
+```sh
+lune run tests/hre.luau
+lune run tests/run_tests.luau
+mkdir -p build
+rojo build default.project.json -o build/hre.rbxl
+```
+
+A suíte HRE é independente da suíte geral. Testes locais com Lua compatível e serviços simulados não validam tipos Roblox, renderização, streaming ou desempenho. Ver STATUS para o registro de execução.
