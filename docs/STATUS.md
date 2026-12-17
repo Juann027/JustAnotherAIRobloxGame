@@ -1,5 +1,9 @@
 # Status and handoff
 
+## HRE 0.2 — prototype/hre-volumes on PR #14
+
+Adds four room profiles and a two-stud inward fade. Passed texlua checks on 18 configured areas (Config type annotation removed locally), synthetic boundaries, profile selection and mock lifecycle. Editor table round-trip checked with Node DOM/canvas stubs and texlua. Live browser, Lune, Rojo and Studio pending. Next test doorways, stacked floors and lamp transitions in Studio per docs/HRE.md.
+
 ## Visual prototype — [Horror Render Engine](HRE.md)
 
 Branch `prototype/hre-visual-lab` on #13 fb7b7fe. Client-only additional grade, local fill, analog overlay, four quality levels and Studio living-room comparison. Studio default on, live default off. No map rebuild or gameplay changes. HUD mirrors the phase from its existing subscription.
