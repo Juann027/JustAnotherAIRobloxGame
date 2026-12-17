@@ -16,6 +16,10 @@
 	  AssetKeys   placeholder AssetKeys this model replaces (ItemCatalog / map attributes)
 	  Pools       supermarket shelf pools this model may dress (decorative only)
 	  Motion      "Hinges" (PropHinges markers), "Clock", "Vcr"
+	  FrontYawDegrees  extra turn on top of Config.Assets.ImportFrontYawDegrees, for a model whose
+	              front was modelled on the other side (seen live: the CRT faced the wall)
+	  Screen      { Part = mesh part name, Image = TextureAssets.Screens key }: an unlit image shown on
+	              that part's front face (visual only, 0.7.4b)
 
 	Decorative use never creates loot: shelf dressing is built on each client from these pools and
 	has no prompt, no ItemId and no collision.
@@ -34,6 +38,8 @@ export type Entry = {
 	AssetKeys: { string }?,
 	Pools: { string }?,
 	Motion: ("Hinges" | "Clock" | "Vcr")?,
+	FrontYawDegrees: number?,
+	Screen: { Part: string, Image: string }?,
 	Note: string?,
 }
 
@@ -91,7 +97,7 @@ local ENTRIES: { Entry } = {
 	{ ModelName = "A05_09_CoffeeTable", Kind = "Furniture", Scale = "Native", AssetKeys = { "prop_furniture_coffee_table" } },
 	{ ModelName = "A05_10_FloorLamp", Kind = "Furniture", Scale = "Native", AssetKeys = { "prop_furniture_floor_lamp" } },
 	-- A06 Analog Technology
-	{ ModelName = "A06_01_CRTTelevision", Kind = "Electronics", Scale = "Native", AssetKeys = { "prop_electronics_crt_tv" } },
+	{ ModelName = "A06_01_CRTTelevision", Kind = "Electronics", Scale = "Native", AssetKeys = { "prop_electronics_crt_tv" }, FrontYawDegrees = 180, Screen = { Part = "A06_01_CRTTelevision_Screen", Image = "Broadcast" }, Note = "Its screen faced the wall with the global yaw (live check 2026-12-16)." },
 	{ ModelName = "A06_02_AnalogRadio", Kind = "Electronics", Scale = "Native", AssetKeys = { "prop_electronics_radio" } },
 	{ ModelName = "A06_03_VHSPlayer", Kind = "Electronics", Scale = "Native", AssetKeys = { "prop_electronics_vhs_player" }, Motion = "Vcr" },
 	{ ModelName = "A06_04_VHSTape", Kind = "Decor", Scale = "Prop", Pools = { "household", "personal" } },

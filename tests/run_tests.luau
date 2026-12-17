@@ -1832,6 +1832,84 @@ runTest("0.7.4a input guard: owner models and asset code add no native input pat
 	assertTrue(string.find(project, "assets/source", 1, true) == nil, "owner source pack is not synced into the game")
 end)
 
+runTest("0.7.4b texture pilot: variants match uploaded ids, living room uses them, lining and decals are inert", function()
+	local roblox = require("@lune/roblox")
+	local serde = require("@lune/serde")
+	local TextureAssets = require("../src/shared/Assets/TextureAssets")
+	local MapKit = require("../src/server/Map/MapKit")
+	local ShelterMap = require("../src/server/Map/ShelterMap")
+	local SupermarketMap = require("../src/server/Map/SupermarketMap")
+	local AssembleMap = require("../src/server/Map/AssembleMap")
+	-- every id was returned by Studio's upload: plain rbxassetid numbers
+	local known = {}
+	local function collect(t)
+		for _, v in pairs(t) do
+			if type(v) == "table" then
+				collect(v)
+			else
+				assertTrue(string.match(v, "^rbxassetid://%d+$") ~= nil, "texture id format: " .. tostring(v))
+				known[v] = true
+			end
+		end
+	end
+	collect(TextureAssets)
+	-- MaterialVariants on disk use exactly the TextureAssets ids
+	local variants = {
+		OwnerWallpaperOld = { "WallpaperOld", "Plaster" },
+		OwnerWoodFloorWorn = { "WoodFloorWorn", "WoodPlanks" },
+		OwnerWoodPainted = { "WoodPainted", "Wood" },
+	}
+	local project = fs.readFile("default.project.json")
+	for name, spec in pairs(variants) do
+		local data = serde.decode("json", fs.readFile("assets/roblox/MaterialService/" .. name .. ".model.json"))
+		local ids = TextureAssets.Materials[spec[1]]
+		assertEq(data.className, "MaterialVariant", name .. " class")
+		assertEq(data.properties.BaseMaterial, spec[2], name .. " base material")
+		assertEq(data.properties.ColorMap, ids.Color, name .. " colour map")
+		assertEq(data.properties.NormalMap, ids.Normal, name .. " normal map")
+		assertEq(data.properties.RoughnessMap, ids.Roughness, name .. " roughness map")
+		assertTrue(string.find(project, "MaterialService/" .. name .. ".model.json", 1, true) ~= nil, name .. " is synced")
+	end
+	local Kit = MapKit({ Instance = roblox.Instance, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, Enum = roblox.Enum, UDim2 = roblox.UDim2, Font = roblox.Font, Textures = TextureAssets })
+	local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
+	local used, lining, decals = {}, 0, 0
+	for _, d in map:GetDescendants() do
+		if d:IsA("BasePart") and d.MaterialVariant ~= "" then
+			local spec = variants[d.MaterialVariant]
+			assertTrue(spec ~= nil, "variant exists: " .. d.MaterialVariant)
+			assertEq(d.Material.Name, spec[2], d:GetFullName() .. " material matches its variant")
+			used[d.MaterialVariant] = (used[d.MaterialVariant] or 0) + 1
+		end
+		if d:IsA("BasePart") and d.Parent and d.Parent.Name == "LivingRoomLining" then
+			lining += 1
+			assertTrue(not d.CanCollide and not d.CanQuery, "lining never collides or blocks focus: " .. d.Name)
+		end
+		if d.ClassName == "Decal" then
+			decals += 1
+			assertTrue(known[d.Texture] == true, "decal uses an uploaded id: " .. d:GetFullName())
+			local card = d.Parent :: any
+			assertTrue(card.Transparency == 1 and not card.CanCollide and not card.CanQuery, "decal card is inert: " .. card.Name)
+		end
+	end
+	assertTrue(lining >= 4, "living room lining built (" .. lining .. " parts)")
+	assertEq(decals, 2, "notice and water stain")
+	assertTrue(map:FindFirstChild("TapeX", true) == nil, "no tape on the window (owner decision)")
+	for name in pairs(variants) do
+		assertTrue((used[name] or 0) > 0, name .. " is used in the living room")
+	end
+	-- the CRT faced the wall live; its registry entry turns it and names a real screen part
+	local crt = AssetRegistry.Get("A06_01_CRTTelevision")
+	assertEq(crt.FrontYawDegrees, 180, "CRT front correction")
+	assertTrue(crt.Screen ~= nil and TextureAssets.Screens[crt.Screen.Image] ~= nil, "CRT screen image is an uploaded id")
+	local facts = AssetRegistry.Facts("A06_01_CRTTelevision")
+	assertTrue(table.find(facts.Parts, "Screen") ~= nil and crt.Screen.Part == "A06_01_CRTTelevision_Screen", "CRT screen part exists in the model")
+	for _, e in ipairs(AssetRegistry.Entries) do
+		if e.FrontYawDegrees ~= nil then
+			assertEq(e.ModelName, "A06_01_CRTTelevision", "only the CRT needs a front correction so far")
+		end
+	end
+end)
+
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
 	process.exit(1)

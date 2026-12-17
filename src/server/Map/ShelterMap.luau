@@ -443,7 +443,7 @@ return function(Kit, parent)
 		id = "back_door", w = 4.0, h = 7.6, inward = V(0, 0, 1), hingeSide = 1,
 		color = Kit.rgb(120, 112, 98), assetKey = "prop_shelter_back_door", roomId = "kitchen",
 	})
-	Kit.windowRig(windowsF, "Window_living_room_window", "X", 24, LIVING_WIN.c, LIVING_WIN.b, EXT_T, {
+	local livingWindow = Kit.windowRig(windowsF, "Window_living_room_window", "X", 24, LIVING_WIN.c, LIVING_WIN.b, EXT_T, {
 		id = "living_room_window", w = LIVING_WIN.w, h = LIVING_WIN.t - LIVING_WIN.b, inward = V(0, 0, -1),
 	})
 	Kit.windowRig(windowsF, "Window_bedroom_window", "X", -24, BEDROOM_WIN.c, BEDROOM_WIN.b, EXT_T, {
@@ -509,6 +509,53 @@ return function(Kit, parent)
 	P.boxStack(furn, at(-11, GY, 5), 2)
 	Kit.part(furn, "FamilyPhoto", V(2, 1.6, 0.1), CFrame.new(-26, GY + 6, 2.35), C.Wood, M.Wood, { CanCollide = false })
 	Kit.part(furn, "DrawnCalendar", V(1.6, 2.2, 0.08), CFrame.new(-14, GY + 5.5, 2.36), C.White, M.SmoothPlastic, { CanCollide = false })
+
+	-- 0.7.4b texture pilot (living room only). The walls are shared with the hall, the dining room and
+	-- the outside, so the wallpaper goes on a thin inner lining with the same openings. Floor and trims
+	-- use the owner's MaterialVariants (assets/roblox/MaterialService). Visual only: the lining and the
+	-- decal cards never collide and never block a focus raycast. Skipped when the builder passes no
+	-- texture ids (Kit.R.Textures).
+	local TX = R.Textures
+	if TX then
+		local white = Kit.rgb(255, 255, 255)
+		local LT = 0.06
+		local lining = Kit.model("LivingRoomLining", arch)
+		local liningOpts = { CanCollide = false, CanQuery = false, CastShadow = false, MaterialVariant = "OwnerWallpaperOld" }
+		local function hole(o)
+			return { { c = o.c, w = o.w, b = o.b, t = o.t } }
+		end
+		Kit.wall(lining, "Front", "X", 24 - EXT_T / 2 - LT / 2, -31.5, -8.3, GY, GCEIL, LT, hole(LIVING_WIN), white, M.Plaster, liningOpts)
+		Kit.wall(lining, "West", "Z", -32 + EXT_T / 2 + LT / 2, 2.3, 23.5, GY, GCEIL, LT, hole(GARAGE_PASS), white, M.Plaster, liningOpts)
+		Kit.wall(lining, "Hall", "Z", -8 - INT_T / 2 - LT / 2, 2.3, 23.5, GY, GCEIL, LT, hole(doorways.living_room), white, M.Plaster, liningOpts)
+		Kit.wall(lining, "Dining", "X", 2 + INT_T / 2 + LT / 2, -31.5, -8.3, GY, GCEIL, LT, {}, white, M.Plaster, liningOpts)
+
+		local function dress(inst, variant, material)
+			if inst:IsA("BasePart") and inst.Material == material then
+				inst.MaterialVariant = variant
+				inst.Color = white
+			end
+		end
+		for _, p in ipairs(arch:GetChildren()) do
+			local n = p.Name
+			if string.sub(n, 1, 16) == "Floor_LivingRoom" then
+				dress(p, "OwnerWoodFloorWorn", M.WoodPlanks)
+			elseif string.sub(n, 1, 26) == "HallWall_W_Ground_Casing1_" or string.sub(n, 1, 17) == "GaragePassCasing_" then
+				dress(p, "OwnerWoodPainted", M.Wood)
+			end
+		end
+		for _, p in ipairs(livingWindow:GetChildren()) do
+			if string.sub(p.Name, 1, 6) == "Frame_" or p.Name == "Sill" or p.Name == "MeetingRail" then
+				dress(p, "OwnerWoodPainted", M.Wood)
+			end
+		end
+
+		local decals = Kit.model("LivingRoomDecals", furn)
+		-- emergency notice on the hall wall, between the doorway and the corner
+		Kit.decalCard(decals, "NoticeEmergency", V(-8 - INT_T / 2 - LT - 0.012, GY + 5, 9.5), V(-1, 0, 0), 1.8, 1.8, TX.Decals.NoticeEmergency)
+		-- no tape on the window: the owner rejected the XX on the panes (2026-12-17)
+		-- water stain on the ceiling, in the corner by the window
+		Kit.decalCard(decals, "WaterStain", V(-27.5, GCEIL - 0.015, 19.5), V(0, -1, 0), 3.4, 3.4, TX.Decals.WaterStain)
+	end
 
 	-- DINING ROOM (blocked_room, X[-32,-8] Z[-24,2])
 	local dining = states("blocked_room")

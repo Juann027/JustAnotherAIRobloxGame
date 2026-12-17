@@ -35,6 +35,18 @@
         "$path": "map/AuthoredMap.rbxm"
       }
     },
+    "MaterialService": {
+      "$className": "MaterialService",
+      "OwnerWallpaperOld": {
+        "$path": "assets/roblox/MaterialService/OwnerWallpaperOld.model.json"
+      },
+      "OwnerWoodFloorWorn": {
+        "$path": "assets/roblox/MaterialService/OwnerWoodFloorWorn.model.json"
+      },
+      "OwnerWoodPainted": {
+        "$path": "assets/roblox/MaterialService/OwnerWoodPainted.model.json"
+      }
+    },
     "Lighting": {
       "$className": "Lighting",
       "$properties": {

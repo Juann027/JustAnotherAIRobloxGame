@@ -120,8 +120,29 @@ return function(R)
 				p:SetAttribute(k, v)
 			end
 		end
+		if opts.MaterialVariant then
+			p.MaterialVariant = opts.MaterialVariant -- a MaterialVariant in MaterialService with this part's Material
+		end
 		p.Parent = parent
 		return p
+	end
+
+	-- 0.7.4b: an image stuck on a surface. A thin invisible card carries the Decal on its Front face,
+	-- which points along `normal`. Never collides, never blocks a focus raycast.
+	function Kit.decalCard(parent, name, center: Vector3, normal: Vector3, width, height, image: string)
+		local up = if math.abs(normal.Y) > 0.9 then Vector3.new(0, 0, 1) else Vector3.new(0, 1, 0)
+		local card = Kit.part(parent, name, Vector3.new(width, height, 0.02), CFrame.lookAt(center, center + normal, up), C.White, M.SmoothPlastic, {
+			Transparency = 1,
+			CanCollide = false,
+			CanQuery = false,
+			CastShadow = false,
+		})
+		local decal = Instance.new("Decal")
+		decal.Name = "Image"
+		decal.Texture = image
+		decal.Face = Enum.NormalId.Front
+		decal.Parent = card
+		return card
 	end
 
 	-- Axis-aligned box from two corners (any order)

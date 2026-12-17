@@ -216,7 +216,7 @@ local function ensureAuthoredMap(): Model
 	local ShelterMap = require(mapFolder:WaitForChild("ShelterMap")) :: any
 	local SupermarketMap = require(mapFolder:WaitForChild("SupermarketMap")) :: any
 	local AssembleMap = require(mapFolder:WaitForChild("AssembleMap")) :: any
-	local Kit = MapKit({ Instance = Instance, Vector3 = Vector3, CFrame = CFrame, Color3 = Color3, Enum = Enum, UDim2 = UDim2, Font = Font })
+	local Kit = MapKit({ Instance = Instance, Vector3 = Vector3, CFrame = CFrame, Color3 = Color3, Enum = Enum, UDim2 = UDim2, Font = Font, Textures = require(Shared:WaitForChild("Assets"):WaitForChild("TextureAssets")) })
 	local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
 	map.Parent = workspace
 	return map
