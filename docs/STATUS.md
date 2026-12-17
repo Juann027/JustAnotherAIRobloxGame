@@ -19,7 +19,20 @@ Branch `phase/0.7.4b-texture-pilot`, stacked on PR #12 (`phase/0.7.4a-asset-infr
 
 **Limitations.** Wood floor and metal shelf sources came from compressed WebP copies. The texture source pack is kept locally only (`assets/source/textures/`, ignored by Git).
 
-**Next step.** Owner review of the pilot PR. If the look is approved, the remaining materials and decals (kitchen, hall, upstairs, supermarket) follow the same path: process, import through the Asset Manager, add the ids.
+**Owner feedback (2026-12-17).** Liked the living room; rejected the XX tape on the window (removed). Agreed that the map needs many more 3D models and textures: the supermarket and most of the shelter are still placeholder blocks. The measured list of the next models (A07–A10) and textures, with the GPT prompts, is [docs/assets/NEXT_ASSETS.md](assets/NEXT_ASSETS.md).
+
+**Next step.**
+1. Apply the 11 textures the owner already generated (see NEXT_ASSETS, "Já geradas"): process with `tools/textures/process_textures.py`, the owner imports them through Asset Manager → Importar, add the ids to `TextureAssets.luau`, add MaterialVariants/decals, check live, capture.
+2. When the owner sends new textures (prompts in NEXT_ASSETS), same path.
+3. When the owner sends A07+ FBX: same path as A01–A06 (ASSET_IMPORT.md), owner OK before the first Studio import.
+
+### Handoff (how this work is run)
+- PRs: #12 (`phase/0.7.4a-asset-infrastructure`, draft) and #13 (`phase/0.7.4b-texture-pilot`, draft, stacked on #12). Never merge, never touch `main`, never publish; owner approval first.
+- Tools (Rokit has no manifest here; call them by path): Rojo 7.7.1 `~/.rokit/tool-storage/rojo-rbx/rojo/7.7.1/rojo.exe`, Lune 0.11.2 `~/.rokit/tool-storage/lune-org/lune/0.11.2/lune.exe`, Blender 5.2 `C:/Program Files/Blender Foundation/Blender 5.2/blender.exe` (headless, numpy).
+- Checks: `lune run tests/run_tests.luau` (51 pass), `lune run tools/compile_all.luau .`, `lune run tools/build_map.luau` (regenerates `map/AuthoredMap.rbxm` after any map module change), `rojo build default.project.json -o build/<name>.rbxl`.
+- Live check without the Rojo plugin: build the place, then in Studio (MCP) `save_place` → `close_place` → rebuild (saving overwrites the file) → `list_roblox_studios` (the id changes) → `open_place` → `start_stop_play`. Wait ~12 s before captures: images (the CRT screen) appear a few seconds after load.
+- Living room camera: world = local + 260 in Z. Wide view from (-10, 8, 264) toward (-26, 4.5, 280); TV/window from (-20, 7, 276) toward (-20, 7.5, 284).
+- Images: only the Asset Manager importer gives ids that render; `ContentProvider:PreloadAsync` reports Failure even for good images, so judge on screen.
 
 ## Previous milestone — 0.7.4a Owner Asset Infrastructure
 
