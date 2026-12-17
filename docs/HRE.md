@@ -1,16 +1,16 @@
-# Horror Render Engine • protótipo visual 0.1
+# Horror Render Engine • protótipo visual 0.2
 
 Base do PR #13, fb7b7fe. O objetivo artístico é separar calor externo, luz doméstica envelhecida, noite fria e fluorescência de mercado. Preservar a leitura de portas, alimentos, silhuetas e alertas vermelhos. As cores são propostas originais para o mapa do projeto. O protótipo usa efeitos nativos, sem shaders arbitrários ou ativos externos novos.
 
 ## Operação
 
-Na branch prototype/hre-visual-lab, execute `rojo serve default.project.json`, conecte uma cópia de testes no Studio e inicie Play. Prefira uma sessão solo no abrigo, fora de menus. A HRE inicia ativa no Studio e desligada fora dele. O mapa, horários, remotes, economia, materiais e regras de partida continuam sob controle do projeto.
+Na branch prototype/hre-volumes, execute `rojo serve default.project.json`, conecte uma cópia de testes no Studio e inicie Play. Prefira uma sessão solo no abrigo, fora de menus. A HRE inicia ativa no Studio e desligada fora dele. O mapa, horários, remotes, economia, materiais e regras de partida continuam sob controle do projeto.
 
 | Tecla no Studio | Resultado |
 |---|---|
 | J | Entra ou sai da sala de estar existente, com câmera fixa. Inicia em B. Uma câmera Scriptable já ocupada impede a entrada. |
 | K | Alterna A (jogo original) e B (HRE) na sala ou na visão normal. |
-| L | Na sala, alterna Interior, Day, Night e Supermarket. |
+| L | Na sala, alterna Interior, Day, Night Supermarket, Kitchen, Basement, Bedroom e Garage. |
 | P | Alterna Low, Medium, High e Ultra. |
 
 O Output mostra perfil, A/B e qualidade. O laboratório congela a oscilação da lâmpada e aplica o perfil imediatamente. O personagem continua onde estava e a partida continua correndo. Evite movimento ou interações durante a captura. J restaura a vista. A remoção do personagem encerra o laboratório. Se o mapa remoto estiver descarregado por streaming, faça o ensaio já no abrigo.
@@ -18,7 +18,7 @@ O Output mostra perfil, A/B e qualidade. O laboratório congela a oscilação da
 ## Contrato de integração
 
 - O HUD publica apenas a fase do StateSync no atributo local HREPhase. Uma única assinatura atende aos dois sistemas. O cliente não envia informações ao servidor.
-- HREProfiles lê Config.Shelter.Rooms e World.ShelterOrigin, como WorldBuilder. Usa a posição do HumanoidRootPart nas caixas dos quartos, sem Garden e WaterCollector. Em interseções vence a primeira caixa da configuração. Corredores sem caixa usam o exterior.
+- HREProfiles lê Config.Shelter.Rooms e World.ShelterOrigin, como WorldBuilder. Usa a posição do HumanoidRootPart nas caixas dos quartos, sem Garden e WaterCollector. Em interseções vence a maior distância horizontal à face mais próxima, com desempate pela ordem da configuração. Corredores sem caixa usam o exterior.
 - HorrorRender cria ColorCorrectionEffect e BloomEffect locais em Lighting. As correções se acumulam com as do GameManager. Cada canal converge em cerca de 0,75 s até 95% do destino. O relógio, a atmosfera e os efeitos originais permanecem ativos em A e B. Não há alteração de ClockTime para simular a noite.
 - Apenas uma luz auxiliar local, sem colisão, consulta ou toque. No abrigo fica junto ao teto do cômodo ativo. No mercado aproxima a luminária mais próxima por uma grade de 12 studs, altura 10. O deslocamento entre células pode ser perceptível. A intensidade varia suavemente entre 94% e 100%. Sem vínculo com eletricidade, ameaças ou progressão.
 - A vinheta usa quatro gradientes. Linhas horizontais estáticas simulam vídeo analógico em High e Ultra. Não há ruído de filme, distorção UV ou LUT. A camada fica atrás do HUD.
@@ -33,6 +33,12 @@ player:SetAttribute("HREEnabled", true)
 
 Redução de movimento do Dossier ou do atributo elimina a oscilação e a interpolação. As preferências duram a sessão. Sem menu adicional ou persistência. Para desativar, saia do laboratório e defina HREEnabled como false.
 
+## Volumes 0.2
+
+A caixa de cada cômodo vem do Config. Nos dois studs internos junto às paredes verticais, a distância horizontal d produz u = clamp(d/2, 0, 1) e peso u²(3−2u). Aplique esse peso aos nove canais entre exterior e cômodo. A luz auxiliar é limitada pelo alvo espacial para desaparecer na borda. O eixo Y só seleciona o andar. O efeito de borda também ocorre junto a paredes sem portas. Não há interpolação direta entre quartos contíguos.
+
+Kitchen, Garage, MainBedroom/Bedroom e todo o basement usam perfis próprios. Interior é o padrão dos demais cômodos. A tabela abaixo resume a base original. J e L permitem prévia com peso integral. O editor portátil HRE Studio exporta a atribuição H.profiles para substituir somente esse trecho de src/shared/HREProfiles.luau. Sua prévia é ilustrativa.
+
 ## Direção de cor
 
 | Seleção automática em ordem | Perfil | RGB multiplicativo | Objetivo visual |
@@ -43,7 +49,7 @@ Redução de movimento do Dossier ou do atributo elimina a oscilação e a inter
 | Night no exterior | Night | 202 226 239 | Sombras frias com leve elevação dos escuros |
 | Demais estados externos | Day | 255 237 207 | Sol de tom palha, contraste moderado |
 
-A noite no interior conserva o perfil Interior sobre a iluminação noturna do servidor. Ajuste os valores em src/shared/HREProfiles.luau.
+A noite no interior conserva o perfil do cômodo sobre a iluminação noturna do servidor. Ajuste os valores em src/shared/HREProfiles.luau.
 
 | Qualidade | Limite de atualizações/s | Bloom adicional | Linhas | Sombra auxiliar |
 |---|---:|---|---:|---|
