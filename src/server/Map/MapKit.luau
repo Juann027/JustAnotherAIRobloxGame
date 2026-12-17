@@ -127,19 +127,6 @@ return function(R)
 		return p
 	end
 
-	-- 0.7.4b: an image tiled `across` times along a pane's width, on the large face pointing toward `toward`.
-	-- It is a child of the pane, so it moves with it (the window's lower sash slides open and shut).
-	function Kit.paneImage(pane, name, toward: Vector3, across: number, image: string)
-		local tex = Instance.new("Texture")
-		tex.Name = name
-		tex.Texture = image
-		tex.Face = if pane.CFrame.LookVector:Dot(toward) > 0 then Enum.NormalId.Front else Enum.NormalId.Back
-		tex.StudsPerTileU = pane.Size.X / across
-		tex.StudsPerTileV = pane.Size.Y
-		tex.Parent = pane
-		return tex
-	end
-
 	-- 0.7.4b: an image stuck on a surface. A thin invisible card carries the Decal on its Front face,
 	-- which points along `normal`. Never collides, never blocks a focus raycast.
 	function Kit.decalCard(parent, name, center: Vector3, normal: Vector3, width, height, image: string)

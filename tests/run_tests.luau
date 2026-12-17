@@ -1873,7 +1873,6 @@ runTest("0.7.4b texture pilot: variants match uploaded ids, living room uses the
 	local Kit = MapKit({ Instance = roblox.Instance, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, Enum = roblox.Enum, UDim2 = roblox.UDim2, Font = roblox.Font, Textures = TextureAssets })
 	local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
 	local used, lining, decals = {}, 0, 0
-	local tape = {}
 	for _, d in map:GetDescendants() do
 		if d:IsA("BasePart") and d.MaterialVariant ~= "" then
 			local spec = variants[d.MaterialVariant]
@@ -1890,16 +1889,11 @@ runTest("0.7.4b texture pilot: variants match uploaded ids, living room uses the
 			assertTrue(known[d.Texture] == true, "decal uses an uploaded id: " .. d:GetFullName())
 			local card = d.Parent :: any
 			assertTrue(card.Transparency == 1 and not card.CanCollide and not card.CanQuery, "decal card is inert: " .. card.Name)
-		elseif d.ClassName == "Texture" and d.Name == "TapeX" then
-			-- on the window panes, so the tape moves with the sliding lower sash
-			tape[d.Parent.Name] = true
-			assertEq(d.Texture, TextureAssets.Decals.TapeX, "tape image")
-			assertEq(d.Face.Name, "Front", d.Parent.Name .. " tape on the inside face")
 		end
 	end
 	assertTrue(lining >= 4, "living room lining built (" .. lining .. " parts)")
 	assertEq(decals, 2, "notice and water stain")
-	assertTrue(tape.UpperSash and tape.WindowGlass, "tape on both living room window panes")
+	assertTrue(map:FindFirstChild("TapeX", true) == nil, "no tape on the window (owner decision)")
 	for name in pairs(variants) do
 		assertTrue((used[name] or 0) > 0, name .. " is used in the living room")
 	end

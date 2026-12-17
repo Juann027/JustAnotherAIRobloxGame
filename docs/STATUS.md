@@ -7,15 +7,15 @@ Branch `phase/0.7.4b-texture-pilot`, stacked on PR #12 (`phase/0.7.4a-asset-infr
 **Done.**
 - 13 processed images (`assets/textures/pilot/`) imported by the owner through Studio's Asset Manager; ids in `src/shared/Assets/TextureAssets.luau`. The first 13 uploads, through the Assistant's image upload, never rendered and are unused (see [ASSET_IMPORT](ASSET_IMPORT.md#textures-074b-living-room-pilot)).
 - Three `MaterialVariant`s in `MaterialService` (synced by Rojo): old wallpaper (Plaster), worn wood floor (WoodPlanks), painted wood (Wood).
-- Living room: a thin wallpaper lining on its four walls (no collision, no query), worn wood floor, painted door casings and window frame; emergency notice on the hall wall, water stain on the ceiling, tape crosses on both window panes (textures on the panes, so they follow the sliding sash).
+- Living room: a thin wallpaper lining on its four walls (no collision, no query), worn wood floor, painted door casings and window frame; emergency notice on the hall wall, water stain on the ceiling. Tape crosses on the window were tried and removed by owner decision (2026-12-17: the XX looked wrong); the tape image stays imported, unused.
 - The CRT faced the wall since 0.7.4a; a per-model front correction in `AssetRegistry` fixes it, and its screen shows the emergency broadcast with a faint glow ([INC-14](knowledge/incidents/INC-2026-12-16-14-crt-faces-wall.md)).
 - The "window covered" decal was not used: the only living room window is a gameplay window (open, close, barricade).
 
-**Evidence — live in Studio** (local place built from the branch, `build/texture_pilot.rbxl`, Play, client view; captures in `docs/screenshots/0.7.4b/`): wallpaper, floor, trim, notice, water stain, tape and broadcast all render; the window starts open and the tape is visible on it; the CRT faces the room.
+**Evidence — live in Studio** (local place built from the branch, `build/texture_pilot.rbxl`, Play, client view; captures in `docs/screenshots/0.7.4b/`): wallpaper, floor, trim, notice, water stain and broadcast render; the CRT faces the room; the window is plain glass again (`after_window_no_tape.jpg`).
 
-**Evidence — automated.** Lune 51/51 (one new test: variant files match `TextureAssets`, every variant used in the map exists, lining and decal cards are inert, tape is on both panes, CRT correction); `luau.compile` 40 files, 0 failures; `rojo build` ok.
+**Evidence — automated.** Lune 51/51 (one new test: variant files match `TextureAssets`, every variant used in the map exists, lining and decal cards are inert, no tape on the window, CRT correction); `luau.compile` 40 files, 0 failures; `rojo build` ok.
 
-**Not verified.** Window closed or barricaded with the tape (the lower sash's texture moves with it, not seen); frame rate with the textures (three materials, not measured); multi-client.
+**Not verified.** Frame rate with the textures (three materials, not measured); multi-client.
 
 **Limitations.** Wood floor and metal shelf sources came from compressed WebP copies. The texture source pack is kept locally only (`assets/source/textures/`, ignored by Git).
 

@@ -552,12 +552,7 @@ return function(Kit, parent)
 		local decals = Kit.model("LivingRoomDecals", furn)
 		-- emergency notice on the hall wall, between the doorway and the corner
 		Kit.decalCard(decals, "NoticeEmergency", V(-8 - INT_T / 2 - LT - 0.012, GY + 5, 9.5), V(-1, 0, 0), 1.8, 1.8, TX.Decals.NoticeEmergency)
-		-- tape crosses on both panes of the living room window, inside face. They are textures on the
-		-- panes themselves: the lower sash (WindowGlass) slides up over the upper one when the window is
-		-- open, and a separate card behind it was not drawn (seen live 2026-12-16).
-		for _, paneName in ipairs({ "UpperSash", "WindowGlass" }) do
-			Kit.paneImage(livingWindow:FindFirstChild(paneName), "TapeX", V(0, 0, -1), 2, TX.Decals.TapeX)
-		end
+		-- no tape on the window: the owner rejected the XX on the panes (2026-12-17)
 		-- water stain on the ceiling, in the corner by the window
 		Kit.decalCard(decals, "WaterStain", V(-27.5, GCEIL - 0.015, 19.5), V(0, -1, 0), 3.4, 3.4, TX.Decals.WaterStain)
 	end
