@@ -27,10 +27,39 @@ local TextureAssets = {
 			Roughness = "rbxassetid://135995237330358",
 		},
 	},
+	-- Batch 2 (2026-12-17): the owner imported the generated originals (one colour image per material,
+	-- no normal or roughness map yet) through the Asset Manager. Ids copied from the owner's Asset Manager
+	-- list; files in assets/textures/batch2/ (normal/rough maps there are processed but not imported).
+	-- Not applied to the map yet.
+	ColorOnly = {
+		LinoleumKitchen = "rbxassetid://112576181048980",
+		WallPaintPeeling = "rbxassetid://139333887400424",
+		CeilingStained = "rbxassetid://129970699953182",
+		SidingWeathered = "rbxassetid://110620606091962",
+		RoofShingles = "rbxassetid://74725145350089",
+		AsphaltCracked = "rbxassetid://124471256475750",
+		CinderblockPainted = "rbxassetid://89222003298728",
+		CeilingTiles = "rbxassetid://125561341991634",
+		MetalRusty = "rbxassetid://131079839135218",
+		Plywood = "rbxassetid://135537293427468",
+		Cardboard = "rbxassetid://76013034835836",
+		DirtDeadGrass = "rbxassetid://112823666958082",
+	},
 	Decals = {
 		NoticeEmergency = "rbxassetid://79150163456522",
 		TapeX = "rbxassetid://94706217150074",
 		WaterStain = "rbxassetid://107883951675181",
+		-- batch 2, imported as the full 1024 square (transparent margins kept)
+		AisleSign1 = "rbxassetid://113164536957114",
+		AisleSign2 = "rbxassetid://131149230345603",
+		AisleSign3 = "rbxassetid://82329690277491",
+		AisleSign4 = "rbxassetid://92600630710932",
+		AisleSign5 = "rbxassetid://124705190445757",
+		PriceStrip = "rbxassetid://73524229304704",
+		MissingPoster = "rbxassetid://131623813245244",
+		SprayDoNotOpen = "rbxassetid://70922637597251",
+		FloorFootprints = "rbxassetid://93058308009869",
+		HandprintsGlass = "rbxassetid://103472519744186",
 	},
 	Screens = {
 		Broadcast = "rbxassetid://73087593060920",
