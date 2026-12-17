@@ -24,3 +24,38 @@ end
 for _,p in pairs(H.profiles) do assert(#p==9 and p[9]<0.25) end
 assert(H.quality.Low.lines==0 and not H.quality.Low.bloom and H.quality.Ultra.shadows)
 print("HRE logic OK")
+
+room.RoomType="Kitchen"
+local function sample(x,y)
+    local r,w = H.room(config,{X=x,Y=y,Z=273})
+    return r,w
+end
+local r,w=sample(-9,6)
+assert(r==room and w==0.5)
+local _,edge=sample(-8,6)
+assert(edge==0 and sample(-7.99,6)==nil)
+local _,full=sample(-20,6)
+assert(full==1)
+assert(H.resolve("Night",room)=="Kitchen")
+local mid=H.sample("Night","Kitchen",w,{})
+for i,v in ipairs(mid) do
+    assert(math.abs(v-(H.profiles.Night[i]+H.profiles.Kitchen[i])/2)<1e-6)
+end
+local lower={FloorId="basement",RoomType="Workshop",Bounds={
+    CenterOffset={X=-20,Y=-6,Z=13},Size={X=24,Y=10,Z=22}}}
+table.insert(config.Shelter.Rooms,lower)
+assert(sample(-20,-6)==lower and sample(-20,0)==nil and sample(-20,6)==room)
+assert(H.resolve("Day",lower)=="Basement")
+assert(H.resolve("Day",{RoomType="MainBedroom"})=="Bedroom")
+assert(H.resolve("Day",{RoomType="Garage"})=="Garage")
+assert(H.resolve("DayZero",lower)=="Supermarket")
+print("Volume boundaries OK")
+local c=require("../src/shared/Config")
+local o=c.World.ShelterOrigin
+for _,r in ipairs(c.Shelter.Rooms) do
+ if r.Bounds then
+ local b=r.Bounds.CenterOffset
+ local found,w=H.room(c,{X=o.X+b.X,Y=o.Y+b.Y,Z=o.Z+b.Z})
+ if r.FloorId~="exterior" then assert(r==found) else assert(not found) end
+ end
+end

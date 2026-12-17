@@ -81,7 +81,7 @@ for _,room in ipairs(config.Shelter.Rooms) do
     if room.Id == "living_room" then living = room end
 end
 local lab, compare, index = false, true, 1
-local names = {"Interior","Day","Night","Supermarket"}
+local names = {"Interior","Day","Night","Supermarket","Kitchen","Basement","Bedroom","Garage"}
 local qualities = {"Low","Medium","High","Ultra"}
 local saved
 local function exitLab()
@@ -134,7 +134,7 @@ if studio then
 end
 
 local elapsed, t = 0, 0
-local values = {}
+local values, target = {}, {}
 local heartbeat = Run.Heartbeat:Connect(function(dt)
     elapsed = elapsed + dt
     if not studio and not gui.Enabled and player:GetAttribute("HREEnabled") ~= true then
@@ -148,7 +148,8 @@ local heartbeat = Run.Heartbeat:Connect(function(dt)
     local cam = workspace.CurrentCamera
     if lab and cam ~= saved.camera then exitLab() end
     local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-    local room = lab and living or H.room(config,root and root.Position)
+    local room, weight = H.room(config,root and root.Position)
+    if lab then room, weight = living, 1 end
     local phase = player:GetAttribute("HREPhase")
     local name = lab and names[index] or H.resolve(phase,room)
     local enabled = player:GetAttribute("HREEnabled")
@@ -159,7 +160,9 @@ local heartbeat = Run.Heartbeat:Connect(function(dt)
     end
     local reduced = U.reduced or player:GetAttribute("HREReducedMotion") == true
     if not reduced and not lab then t = t + step end
-    H.blend(values,H.profiles[name],step,reduced or lab or not gui.Enabled)
+    if not room or name == "Supermarket" then weight = 1 end
+    H.sample(phase,name,weight,target)
+    H.blend(values,target,step,reduced or lab or not gui.Enabled)
     gui.Enabled = true
     grade.TintColor = Color3.fromRGB(values[1],values[2],values[3])
     grade.Brightness = values[4]
@@ -172,7 +175,7 @@ local heartbeat = Run.Heartbeat:Connect(function(dt)
     for _,edge in ipairs(edges) do edge.BackgroundTransparency = 1-values[9] end
 
     local location
-    if name == "Interior" and room then
+    if room and name ~= "Supermarket" and name ~= "Day" and name ~= "Night" then
         location = center(room)+Vector3.new(0,room.Bounds.Size.Y/2-1,0)
     elseif name == "Supermarket" and (lab or root) then
         -- Snap to a fluorescent ceiling grid rather than following each footstep.
@@ -182,8 +185,10 @@ local heartbeat = Run.Heartbeat:Connect(function(dt)
     end
     if location then
         anchor.Position = location
-        lamp.Color = name == "Interior" and Color3.fromRGB(255,207,135) or Color3.fromRGB(205,245,212)
-        lamp.Brightness = values[8]*H.power(t,reduced or lab)
+        local warm = name == "Interior" or name == "Bedroom"
+        lamp.Color = warm and Color3.fromRGB(255,207,135)
+            or Color3.fromRGB(values[1],values[2],values[3])
+        lamp.Brightness = math.min(values[8],target[8])*H.power(t,reduced or lab)
         lamp.Shadows = q.shadows
         anchor.Parent = workspace
     else
