@@ -1,5 +1,9 @@
 # Status and handoff
 
+## HRE 0.4 — prototype/hre-fixtures on PR #16
+
+Local accents follow existing supermarket tubes and shelter lanterns. U isolates them in Studio. Old moving grid removed, J keeps a fixed reference lamp. No server or map edits. Passed texlua policy, mocked lifecycle and HRE checks with Config annotation stripped locally. Offline reconstruction of the supermarket generator sampled 4,218 positions per quality with 39 fitted tubes out of 90 locations. Peak counts 1/2/3/4. These are logic checks only. Pending Luau/Lune, Rojo, actual map, streaming, device performance and two-client validation. Test U in DayZero and at night before using J. See docs/HRE.md.
+
 ## HRE 0.3 — prototype/hre-analog on PR #15
 
 Optional local tiled grain, tracking band and individual switches. No game-state changes. texlua passed HRE tests with the config type annotation removed locally. Temporary mocks passed normal and denied allocation, reduced motion, A/B and camera cleanup. Lune, Luau compile, Rojo, real EditableImage, Studio and hardware performance remain unverified. Next follow docs/HRE.md in Play, J → High via P → M → N/G.
