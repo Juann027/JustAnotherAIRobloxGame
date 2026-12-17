@@ -46,6 +46,21 @@ local function setLines(count)
     end
 end
 
+local Analog = require(shared:WaitForChild("HREAnalog"))
+local grain,releaseGrain = require(script.Parent:WaitForChild("HREGrain")).new(gui)
+local band = strip(0,0,1,0.08)
+band.Name = "Tracking"
+band.Visible = false
+band.BackgroundTransparency = 0.95
+local fade = Instance.new("UIGradient")
+fade.Rotation = 90
+fade.Transparency = NumberSequence.new({
+    NumberSequenceKeypoint.new(0,1),
+    NumberSequenceKeypoint.new(0.5,0),
+    NumberSequenceKeypoint.new(1,1),
+})
+fade.Parent = band
+
 local grade = Instance.new("ColorCorrectionEffect")
 grade.Name = "HREGrade"
 local bloom = Instance.new("BloomEffect")
@@ -65,6 +80,8 @@ local lamp = Instance.new("PointLight")
 lamp.Range = 15
 lamp.Parent = anchor
 local function disable()
+    releaseGrain()
+    band.Visible = false
     gui.Enabled = false
     grade.Parent = nil
     bloom.Parent = nil
@@ -112,12 +129,27 @@ local function quality()
     if H.quality[name] then return name end
     return Input.TouchEnabled and "Low" or "Medium"
 end
+local switches = {N="HREGrain",G="HRETracking",Y="HRELines",V="HREVignette"}
+local function on(attr)
+    local value = player:GetAttribute(attr)
+    if value == nil then return attr ~= "HRETracking" end
+    return value == true
+end
+local previewMotion = false
 local keys
 if studio then
     keys = Input.InputBegan:Connect(function(input,processed)
         if processed or Input:GetFocusedTextBox() then return end
         local key = input.KeyCode
-        if key == Enum.KeyCode.J then
+        local attr = switches[key.Name]
+        if key == Enum.KeyCode.M and lab then
+            previewMotion = not previewMotion
+            print("[HRE] Lab motion",previewMotion)
+        elseif attr then
+            player:SetAttribute(attr,not on(attr))
+            print("[HRE]",attr,on(attr))
+        elseif key == Enum.KeyCode.J then
+            previewMotion = false
             if lab then exitLab() else enterLab() end
         elseif key == Enum.KeyCode.K then
             compare = not compare
@@ -133,7 +165,7 @@ if studio then
     end)
 end
 
-local elapsed, t = 0, 0
+local elapsed, t, analogTime = 0, 0, 0
 local values, target = {}, {}
 local heartbeat = Run.Heartbeat:Connect(function(dt)
     elapsed = elapsed + dt
@@ -141,7 +173,8 @@ local heartbeat = Run.Heartbeat:Connect(function(dt)
         elapsed = 0
         return
     end
-    local q = H.quality[quality()]
+    local preset = quality()
+    local q = H.quality[preset]
     if elapsed < 1/q.hz then return end
     local step = elapsed
     elapsed = 0
@@ -171,8 +204,14 @@ local heartbeat = Run.Heartbeat:Connect(function(dt)
     grade.Parent = game:GetService("Lighting")
     bloom.Intensity = values[7]
     bloom.Parent = q.bloom and grade.Parent or nil
-    setLines(q.lines)
-    for _,edge in ipairs(edges) do edge.BackgroundTransparency = 1-values[9] end
+    if not reduced and (not lab or previewMotion) then analogTime = analogTime + step end
+    local frame, y = Analog.sample(preset,analogTime,reduced,on("HREGrain"),on("HRETracking"))
+    grain(frame,Analog)
+    band.Visible = y ~= nil and (not lab or previewMotion)
+    if y then band.Position = UDim2.fromScale(0,y) end
+    setLines(on("HRELines") and q.lines or 0)
+    local edgeOpacity = on("HREVignette") and values[9] or 0
+    for _,edge in ipairs(edges) do edge.BackgroundTransparency = 1-edgeOpacity end
 
     local location
     if room and name ~= "Supermarket" and name ~= "Day" and name ~= "Night" then
@@ -203,6 +242,7 @@ script.Destroying:Connect(function()
     removing:Disconnect()
     if keys then keys:Disconnect() end
     exitLab()
+    releaseGrain()
     gui:Destroy()
     grade:Destroy()
     bloom:Destroy()
