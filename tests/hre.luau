@@ -59,3 +59,25 @@ for _,r in ipairs(c.Shelter.Rooms) do
  if r.FloorId~="exterior" then assert(r==found) else assert(not found) end
  end
 end
+
+local A = require("../src/shared/HREAnalog")
+for _,q in ipairs({"Low","Medium","High","Ultra"}) do
+    local f,b=A.sample(q,1,true,true,true)
+    assert(f==nil and b==nil)
+    f,b=A.sample(q,1,false,false,false)
+    assert(f==nil and b==nil)
+end
+local f,b=A.sample("Low",1,false,true,true)
+assert(f==nil and b==nil)
+f,b=A.sample("Medium",1,false,true,true)
+assert(f==6 and b==nil)
+f,b=A.sample("High",1,false,true,true)
+assert(f==9 and b>0 and b<1)
+f,b=A.sample("Ultra",2,false,true,true)
+assert(f==24 and b==nil)
+for i=0,2048 do
+    local x,y=A.offset(i)
+    assert(x<=0 and y<=0 and x>-128 and y>-128)
+    assert(x~=A.offset(i+1))
+end
+print("HRE analog OK")

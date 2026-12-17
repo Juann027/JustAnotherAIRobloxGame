@@ -1,5 +1,9 @@
 # Status and handoff
 
+## HRE 0.3 — prototype/hre-analog on PR #15
+
+Optional local tiled grain, tracking band and individual switches. No game-state changes. texlua passed HRE tests with the config type annotation removed locally. Temporary mocks passed normal and denied allocation, reduced motion, A/B and camera cleanup. Lune, Luau compile, Rojo, real EditableImage, Studio and hardware performance remain unverified. Next follow docs/HRE.md in Play, J → High via P → M → N/G.
+
 ## HRE 0.2 — prototype/hre-volumes on PR #14
 
 Adds four room profiles and a two-stud inward fade. Passed texlua checks on 18 configured areas (Config type annotation removed locally), synthetic boundaries, profile selection and mock lifecycle. Editor table round-trip checked with Node DOM/canvas stubs and texlua. Live browser, Lune, Rojo and Studio pending. Next test doorways, stacked floors and lamp transitions in Studio per docs/HRE.md.
