@@ -889,6 +889,9 @@ end)
 StateSyncRemote.OnClientEvent:Connect(function(s)
 	local old = latestState
 	latestState = s
+	if not old or old.Phase ~= s.Phase then
+		localPlayer:SetAttribute("HREPhase", s.Phase)
+	end
 	local reset = not old
 		or s.Phase == "DayZero" and (old.Phase ~= s.Phase or s.PhaseTimeRemaining > old.PhaseTimeRemaining + 1)
 	if reset then
