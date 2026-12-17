@@ -79,7 +79,11 @@ anchor.CastShadow = false
 local lamp = Instance.new("PointLight")
 lamp.Range = 15
 lamp.Parent = anchor
+local updateFixtures,clearFixtures = require(script.Parent:WaitForChild("HREFixtures")).new(
+    require(shared:WaitForChild("HRELighting"))
+)
 local function disable()
+    clearFixtures()
     releaseGrain()
     band.Visible = false
     gui.Enabled = false
@@ -129,7 +133,7 @@ local function quality()
     if H.quality[name] then return name end
     return Input.TouchEnabled and "Low" or "Medium"
 end
-local switches = {N="HREGrain",G="HRETracking",Y="HRELines",V="HREVignette"}
+local switches = {U="HREAccents",N="HREGrain",G="HRETracking",Y="HRELines",V="HREVignette"}
 local function on(attr)
     local value = player:GetAttribute(attr)
     if value == nil then return attr ~= "HRETracking" end
@@ -214,13 +218,16 @@ local heartbeat = Run.Heartbeat:Connect(function(dt)
     for _,edge in ipairs(edges) do edge.BackgroundTransparency = 1-edgeOpacity end
 
     local location
-    if room and name ~= "Supermarket" and name ~= "Day" and name ~= "Night" then
-        location = center(room)+Vector3.new(0,room.Bounds.Size.Y/2-1,0)
-    elseif name == "Supermarket" and (lab or root) then
-        -- Snap to a fluorescent ceiling grid rather than following each footstep.
-        local p = lab and center(living) or root.Position
-        location = lab and p+Vector3.new(0,4,0)
-            or Vector3.new(math.round(p.X/12)*12,10,math.round(p.Z/12)*12)
+    local accents = on("HREAccents")
+    local fill = math.min(values[8],target[8])
+    if not lab and accents and root and fill>0 then
+        updateFixtures(step,root.Position,name=="Supermarket",preset,t,reduced,fill)
+    else
+        clearFixtures()
+    end
+    -- A single reference light is reserved for reproducible comparisons.
+    if lab and accents and fill>0 then
+        location = center(living)+Vector3.new(0,living.Bounds.Size.Y/2-1,0)
     end
     if location then
         anchor.Position = location
@@ -246,5 +253,6 @@ script.Destroying:Connect(function()
     gui:Destroy()
     grade:Destroy()
     bloom:Destroy()
+    clearFixtures()
     anchor:Destroy()
 end)
