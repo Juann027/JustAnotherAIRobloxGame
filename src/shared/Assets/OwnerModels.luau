@@ -33,6 +33,12 @@ OwnerModels.MARKER_TOKENS = { "_Hinge", "_Pivot", "_Mark12", "_Mark3", "_Press",
 
 local STRIP_CLASSES = { "LuaSourceContainer", "ProximityPrompt", "ClickDetector", "DragDetector", "Tool" }
 
+-- Per-model front correction from the registry (0 for almost every model).
+local function entryYaw(modelName: string): number
+	local e = AssetRegistry.Get(modelName)
+	return if e and e.FrontYawDegrees then e.FrontYawDegrees else 0
+end
+
 local templateCache: { [string]: Model } = {}
 local missingSince: { [string]: number } = {}
 local RECHECK_SECONDS = 5 -- the library may stream in or be re-synced after start
@@ -198,7 +204,7 @@ function OwnerModels.Clone(modelName: string, opts: CloneOptions?): Model?
 	local lo, hi = visibleBounds(model)
 	if lo.X ~= math.huge then
 		model.WorldPivot = CFrame.new((lo.X + hi.X) / 2, lo.Y, (lo.Z + hi.Z) / 2)
-			* CFrame.Angles(0, math.rad(Config.Assets.ImportFrontYawDegrees), 0)
+			* CFrame.Angles(0, math.rad(Config.Assets.ImportFrontYawDegrees + entryYaw(modelName)), 0)
 	end
 	model:SetAttribute("OwnerModel", modelName)
 	return model

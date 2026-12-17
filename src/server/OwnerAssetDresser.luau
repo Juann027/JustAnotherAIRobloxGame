@@ -29,8 +29,49 @@ local AssetsFolder = Shared:WaitForChild("Assets")
 local AssetRegistry = require(AssetsFolder:WaitForChild("AssetRegistry")) :: any
 local AssetFit = require(AssetsFolder:WaitForChild("AssetFit")) :: any
 local OwnerModels = require(AssetsFolder:WaitForChild("OwnerModels")) :: any
+local TextureAssets = require(AssetsFolder:WaitForChild("TextureAssets")) :: any
 
 local OwnerAssetDresser = {}
+
+-- 0.7.4b: an unlit image on a screen part of the placed model (the CRT's emergency broadcast), on
+-- the face that points along the spot's front, plus a faint glow. Visual only; the model file is
+-- not changed, the image is added to the placed copy.
+local function addScreen(visual: Instance, screen: { Part: string, Image: string }, front: Vector3)
+	local image = TextureAssets.Screens[screen.Image]
+	if typeof(image) ~= "string" then
+		return
+	end
+	for _, d in ipairs(visual:GetDescendants()) do
+		if d:IsA("BasePart") and d.Name == screen.Part then
+			local best, bestDot = Enum.NormalId.Front, -2
+			for _, face in ipairs(Enum.NormalId:GetEnumItems()) do
+				local dot = d.CFrame:VectorToWorldSpace(Vector3.FromNormalId(face)):Dot(front)
+				if dot > bestDot then
+					best, bestDot = face, dot
+				end
+			end
+			local gui = Instance.new("SurfaceGui")
+			gui.Name = "ScreenImage"
+			gui.Face = best
+			gui.LightInfluence = 0
+			gui.Brightness = 1.4
+			local label = Instance.new("ImageLabel")
+			label.Size = UDim2.fromScale(1, 1)
+			label.BackgroundTransparency = 1
+			label.Image = image
+			label.Parent = gui
+			gui.Parent = d
+			local glow = Instance.new("SurfaceLight")
+			glow.Name = "ScreenGlow"
+			glow.Face = best
+			glow.Range = 7
+			glow.Angle = 120
+			glow.Brightness = 0.7
+			glow.Color = Color3.fromRGB(130, 150, 255)
+			glow.Parent = d
+		end
+	end
+end
 
 export type Report = { Dressed: number, Missing: { [string]: number } }
 
@@ -117,6 +158,9 @@ local function dressOne(inst: Instance, report: Report): boolean
 	end
 	if inst:IsA("Model") then
 		hidePlaceholder(inst)
+	end
+	if entry.Screen then
+		addScreen(visual, entry.Screen, pivot.LookVector)
 	end
 	visual.Parent = inst
 	inst:SetAttribute("OwnerModel", modelName)

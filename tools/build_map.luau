@@ -15,6 +15,7 @@ local MapKit = require("../src/server/Map/MapKit")
 local ShelterMap = require("../src/server/Map/ShelterMap")
 local SupermarketMap = require("../src/server/Map/SupermarketMap")
 local AssembleMap = require("../src/server/Map/AssembleMap")
+local TextureAssets = require("../src/shared/Assets/TextureAssets")
 
 local Kit = MapKit({
 	Instance = roblox.Instance,
@@ -24,6 +25,7 @@ local Kit = MapKit({
 	Enum = roblox.Enum,
 	UDim2 = roblox.UDim2,
 	Font = roblox.Font,
+	Textures = TextureAssets, -- 0.7.4b: owner texture ids (living room pilot)
 })
 
 local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)

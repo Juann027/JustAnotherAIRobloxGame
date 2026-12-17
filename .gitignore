@@ -9,3 +9,7 @@ build/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Texture source pack (about 43 MB): kept locally, not versioned. The processed files that were
+# imported live in assets/textures/ and are versioned.
+assets/source/textures/
