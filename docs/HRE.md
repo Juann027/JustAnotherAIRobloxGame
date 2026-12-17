@@ -1,10 +1,10 @@
-# Horror Render Engine • protótipo visual 0.2
+# Horror Render Engine • protótipo visual 0.3
 
 Base do PR #13, fb7b7fe. O objetivo artístico é separar calor externo, luz doméstica envelhecida, noite fria e fluorescência de mercado. Preservar a leitura de portas, alimentos, silhuetas e alertas vermelhos. As cores são propostas originais para o mapa do projeto. O protótipo usa efeitos nativos, sem shaders arbitrários ou ativos externos novos.
 
 ## Operação
 
-Na branch prototype/hre-volumes, execute `rojo serve default.project.json`, conecte uma cópia de testes no Studio e inicie Play. Prefira uma sessão solo no abrigo, fora de menus. A HRE inicia ativa no Studio e desligada fora dele. O mapa, horários, remotes, economia, materiais e regras de partida continuam sob controle do projeto.
+Na branch prototype/hre-analog, execute `rojo serve default.project.json`, conecte uma cópia de testes no Studio e inicie Play. Prefira uma sessão solo no abrigo, fora de menus. A HRE inicia ativa no Studio e desligada fora dele. O mapa, horários, remotes, economia, materiais e regras de partida continuam sob controle do projeto.
 
 | Tecla no Studio | Resultado |
 |---|---|
@@ -15,13 +15,31 @@ Na branch prototype/hre-volumes, execute `rojo serve default.project.json`, cone
 
 O Output mostra perfil, A/B e qualidade. O laboratório congela a oscilação da lâmpada e aplica o perfil imediatamente. O personagem continua onde estava e a partida continua correndo. Evite movimento ou interações durante a captura. J restaura a vista. A remoção do personagem encerra o laboratório. Se o mapa remoto estiver descarregado por streaming, faça o ensaio já no abrigo.
 
+## Teste rápido da versão 0.3
+
+Entre na sala com J. Use P até High, depois M para animar a imagem. Compare N ligado e desligado sobre uma parede clara. Use G e espere até 12 segundos para observar a faixa suave de interferência. K desativa toda a camada. Saia com J. Confira as mensagens no Output, inclusive se houver falha ao criar a textura.
+
+| Tecla Studio | Atributo local | Padrão |
+|---|---|---|
+| M | Movimento analógico apenas na câmera de laboratório | Congelado ao entrar |
+| N | HREGrain | Ligado a partir de Medium |
+| G | HRETracking | Desligado, disponível em High e Ultra |
+| Y | HRELines | Ligado em High e Ultra |
+| V | HREVignette | Ligado |
+
+Os atributos são booleanos no LocalPlayer. O limite da qualidade prevalece. O modo de movimento reduzido desliga granulação e interferência inclusive no laboratório. As linhas e vinheta permanecem estáticas. O editor 0.2 continua compatível com os nove canais, sem esses interruptores.
+
+Uma única imagem local de 128 × 128 recebe 64 KiB de pixels RGBA na criação. O script desloca o mosaico em até 6, 9 ou 12 passos por segundo conforme a qualidade. Trata-se de uma aproximação com padrão repetido. Se a alocação, escrita ou vinculação falhar, a camada libera os recursos, avisa uma vez e abandona a granulação até reiniciar o script. Nenhuma alteração de permissão é feita. A faixa escura opcional varre a tela em dois segundos a cada doze segundos de tempo ativo. Não há flashes ou alteração da geometria da imagem.
+
+Confira em dispositivo real se o mosaico aparece, se o movimento incomoda e se as teclas conflitam com outro controle. Compare texturas e HUD sobre fundo claro e escuro. Em Low não deve haver alocação da imagem. Em A não deve restar granulação.
+
 ## Contrato de integração
 
 - O HUD publica apenas a fase do StateSync no atributo local HREPhase. Uma única assinatura atende aos dois sistemas. O cliente não envia informações ao servidor.
 - HREProfiles lê Config.Shelter.Rooms e World.ShelterOrigin, como WorldBuilder. Usa a posição do HumanoidRootPart nas caixas dos quartos, sem Garden e WaterCollector. Em interseções vence a maior distância horizontal à face mais próxima, com desempate pela ordem da configuração. Corredores sem caixa usam o exterior.
 - HorrorRender cria ColorCorrectionEffect e BloomEffect locais em Lighting. As correções se acumulam com as do GameManager. Cada canal converge em cerca de 0,75 s até 95% do destino. O relógio, a atmosfera e os efeitos originais permanecem ativos em A e B. Não há alteração de ClockTime para simular a noite.
 - Apenas uma luz auxiliar local, sem colisão, consulta ou toque. No abrigo fica junto ao teto do cômodo ativo. No mercado aproxima a luminária mais próxima por uma grade de 12 studs, altura 10. O deslocamento entre células pode ser perceptível. A intensidade varia suavemente entre 94% e 100%. Sem vínculo com eletricidade, ameaças ou progressão.
-- A vinheta usa quatro gradientes. Linhas horizontais estáticas simulam vídeo analógico em High e Ultra. Não há ruído de filme, distorção UV ou LUT. A camada fica atrás do HUD.
+- A vinheta usa quatro gradientes. Linhas horizontais estáticas simulam vídeo analógico em High e Ultra. Sem distorção UV ou LUT. A camada fica atrás do HUD.
 - HREEnabled (booleano), HREQuality (string) e HREReducedMotion (booleano) são atributos locais de Players.LocalPlayer. Exemplo no cliente para ativar em teste privado fora do Studio.
 
 ```lua
