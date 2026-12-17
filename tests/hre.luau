@@ -81,3 +81,39 @@ for i=0,2048 do
     assert(x~=A.offset(i+1))
 end
 print("HRE analog OK")
+
+local L=require("../src/shared/HRELighting")
+assert(L.kind("ShelterLantern","BatteryLantern_Living")=="PointLight")
+assert(L.kind("Supermarket","FluorescentTube")=="SurfaceLight")
+assert(not L.kind("Supermarket","ExitSign") and not L.kind("Interior","DeadCeilingFixture"))
+assert(not L.kind("ShelterLantern","ThreatWarningLight"))
+local function fixture(id,x,y)
+    return {id=id,position={X=x,Y=y,Z=0},market=false,enabled=true,seed=x,brightness=1}
+end
+local eye={X=0,Y=0,Z=0}
+local one,two=fixture("a",3,0),fixture("b",3,0)
+local far,upper,off=fixture("c",22,0),fixture("d",0,10),fixture("e",0,0)
+off.enabled=false
+local entries={two,one,off,far,upper}
+assert(#L.rank(entries,eye,false,"Ultra")==2)
+assert(L.rank(entries,eye,false,"Low")[1]==one)
+two.active=true
+two.position.X=4
+assert(L.rank(entries,eye,false,"Low")[1]==two)
+two.position.X=5
+assert(L.rank(entries,eye,false,"Low")[1]==one)
+for i=1,8 do table.insert(entries,fixture(tostring(i),i,0)) end
+for i,q in ipairs({"Low","Medium","High","Ultra"}) do
+    assert(#L.rank(entries,eye,false,q)==i)
+end
+assert(#L.rank(entries,eye,true,"Ultra")==0)
+one.market,one.flicker=true,true
+assert(L.rank(entries,eye,true,"Medium")[1]==one)
+local steady=L.intensity(one,0,true,0.4)
+assert(steady>0 and steady<=0.35)
+for i=1,500 do
+    local n=L.intensity(one,i/10,false,0.4)
+    assert(n>=0.62*steady and n<=steady and L.intensity(one,i,true,0.4)==steady)
+end
+assert(L.intensity(one,0,false,0)==0)
+print("HRE lighting OK")
