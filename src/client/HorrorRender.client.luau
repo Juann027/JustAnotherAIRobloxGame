@@ -1,0 +1,205 @@
+-- Local presentation only. The server continues to own Lighting and match state.
+local Run = game:GetService("RunService")
+local Input = game:GetService("UserInputService")
+local player = game:GetService("Players").LocalPlayer
+local shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local H = require(shared:WaitForChild("HREProfiles"))
+local config = require(shared:WaitForChild("Config"))
+local U = require(script.Parent:WaitForChild("DossierUI"))
+local studio = Run:IsStudio()
+local gui = Instance.new("ScreenGui")
+gui.Name = "HREAnalog"
+gui.DisplayOrder = -20
+gui.IgnoreGuiInset = true
+gui.ResetOnSpawn = false
+gui.Enabled = false
+gui.Parent = player:WaitForChild("PlayerGui")
+
+local function strip(x,y,w,h)
+    local f = Instance.new("Frame")
+    f.BorderSizePixel = 0
+    f.BackgroundColor3 = Color3.fromRGB(12,11,7)
+    f.Position = UDim2.fromScale(x,y)
+    f.Size = UDim2.fromScale(w,h)
+    f.Parent = gui
+    return f
+end
+local edges = {}
+for _,v in ipairs({{0,0,0.2,1,0},{0.8,0,0.2,1,180},{0,0,1,0.2,90},{0,0.8,1,0.2,270}}) do
+    local f = strip(v[1],v[2],v[3],v[4])
+    local gradient = Instance.new("UIGradient")
+    gradient.Rotation = v[5]
+    gradient.Transparency = NumberSequence.new(0,1)
+    gradient.Parent = f
+    table.insert(edges,f)
+end
+local lines = {}
+local function setLines(count)
+    if #lines == count then return end
+    for _,line in ipairs(lines) do line:Destroy() end
+    lines = {}
+    for i=1,count do
+        local line = strip(0,(i-0.5)/count,1,0)
+        line.Size = UDim2.new(1,0,0,1)
+        line.BackgroundTransparency = 0.965
+        lines[i] = line
+    end
+end
+
+local grade = Instance.new("ColorCorrectionEffect")
+grade.Name = "HREGrade"
+local bloom = Instance.new("BloomEffect")
+bloom.Name = "HREBloom"
+bloom.Size = 18
+bloom.Threshold = 1.12
+local anchor = Instance.new("Part")
+anchor.Name = "HRELocalFill"
+anchor.Size = Vector3.new(0.1,0.1,0.1)
+anchor.Transparency = 1
+anchor.Anchored = true
+anchor.CanCollide = false
+anchor.CanTouch = false
+anchor.CanQuery = false
+anchor.CastShadow = false
+local lamp = Instance.new("PointLight")
+lamp.Range = 15
+lamp.Parent = anchor
+local function disable()
+    gui.Enabled = false
+    grade.Parent = nil
+    bloom.Parent = nil
+    anchor.Parent = nil
+end
+
+local origin = config.World.ShelterOrigin
+local function center(room)
+    local c = room.Bounds.CenterOffset
+    return Vector3.new(origin.X+c.X,origin.Y+c.Y,origin.Z+c.Z)
+end
+local living
+for _,room in ipairs(config.Shelter.Rooms) do
+    if room.Id == "living_room" then living = room end
+end
+local lab, compare, index = false, true, 1
+local names = {"Interior","Day","Night","Supermarket"}
+local qualities = {"Low","Medium","High","Ultra"}
+local saved
+local function exitLab()
+    if not lab then return end
+    lab = false
+    Run:UnbindFromRenderStep("HRETestView")
+    if saved.camera == workspace.CurrentCamera then
+        saved.camera.CFrame = saved.frame
+        saved.camera.Focus = saved.focus
+        saved.camera.CameraType = saved.kind
+    end
+    saved = nil
+end
+local function enterLab()
+    local cam = workspace.CurrentCamera
+    if not living or not cam or cam.CameraType == Enum.CameraType.Scriptable then return end
+    local target = center(living)
+    saved = {camera=cam,frame=cam.CFrame,focus=cam.Focus,kind=cam.CameraType}
+    lab, compare = true, true
+    cam.CameraType = Enum.CameraType.Scriptable
+    Run:BindToRenderStep("HRETestView",Enum.RenderPriority.Camera.Value+1,function()
+        cam.CFrame = CFrame.lookAt(target+Vector3.new(8,0,8),target+Vector3.new(-3,-1,-3))
+        cam.Focus = CFrame.new(target)
+    end)
+end
+local function quality()
+    local name = player:GetAttribute("HREQuality")
+    if H.quality[name] then return name end
+    return Input.TouchEnabled and "Low" or "Medium"
+end
+local keys
+if studio then
+    keys = Input.InputBegan:Connect(function(input,processed)
+        if processed or Input:GetFocusedTextBox() then return end
+        local key = input.KeyCode
+        if key == Enum.KeyCode.J then
+            if lab then exitLab() else enterLab() end
+        elseif key == Enum.KeyCode.K then
+            compare = not compare
+        elseif key == Enum.KeyCode.L and lab then
+            index = index % #names + 1
+        elseif key == Enum.KeyCode.P then
+            local i = table.find(qualities,quality())
+            player:SetAttribute("HREQuality",qualities[i % #qualities + 1])
+        else
+            return
+        end
+        print("[HRE]",lab and names[index] or "Auto",compare and "B" or "A",quality())
+    end)
+end
+
+local elapsed, t = 0, 0
+local values = {}
+local heartbeat = Run.Heartbeat:Connect(function(dt)
+    elapsed = elapsed + dt
+    if not studio and not gui.Enabled and player:GetAttribute("HREEnabled") ~= true then
+        elapsed = 0
+        return
+    end
+    local q = H.quality[quality()]
+    if elapsed < 1/q.hz then return end
+    local step = elapsed
+    elapsed = 0
+    local cam = workspace.CurrentCamera
+    if lab and cam ~= saved.camera then exitLab() end
+    local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    local room = lab and living or H.room(config,root and root.Position)
+    local phase = player:GetAttribute("HREPhase")
+    local name = lab and names[index] or H.resolve(phase,room)
+    local enabled = player:GetAttribute("HREEnabled")
+    if not cam or not name or (not lab and (enabled == false or (enabled == nil and not studio)))
+        or not compare then
+        if gui.Enabled then disable() end
+        return
+    end
+    local reduced = U.reduced or player:GetAttribute("HREReducedMotion") == true
+    if not reduced and not lab then t = t + step end
+    H.blend(values,H.profiles[name],step,reduced or lab or not gui.Enabled)
+    gui.Enabled = true
+    grade.TintColor = Color3.fromRGB(values[1],values[2],values[3])
+    grade.Brightness = values[4]
+    grade.Contrast = values[5]
+    grade.Saturation = values[6]
+    grade.Parent = game:GetService("Lighting")
+    bloom.Intensity = values[7]
+    bloom.Parent = q.bloom and grade.Parent or nil
+    setLines(q.lines)
+    for _,edge in ipairs(edges) do edge.BackgroundTransparency = 1-values[9] end
+
+    local location
+    if name == "Interior" and room then
+        location = center(room)+Vector3.new(0,room.Bounds.Size.Y/2-1,0)
+    elseif name == "Supermarket" and (lab or root) then
+        -- Snap to a fluorescent ceiling grid rather than following each footstep.
+        local p = lab and center(living) or root.Position
+        location = lab and p+Vector3.new(0,4,0)
+            or Vector3.new(math.round(p.X/12)*12,10,math.round(p.Z/12)*12)
+    end
+    if location then
+        anchor.Position = location
+        lamp.Color = name == "Interior" and Color3.fromRGB(255,207,135) or Color3.fromRGB(205,245,212)
+        lamp.Brightness = values[8]*H.power(t,reduced or lab)
+        lamp.Shadows = q.shadows
+        anchor.Parent = workspace
+    else
+        anchor.Parent = nil
+    end
+end)
+
+local removing = player.CharacterRemoving:Connect(exitLab)
+
+script.Destroying:Connect(function()
+    heartbeat:Disconnect()
+    removing:Disconnect()
+    if keys then keys:Disconnect() end
+    exitLab()
+    gui:Destroy()
+    grade:Destroy()
+    bloom:Destroy()
+    anchor:Destroy()
+end)
