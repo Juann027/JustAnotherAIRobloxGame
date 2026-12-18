@@ -1,5 +1,15 @@
 # Status and handoff
 
+## HRE live verification — 2026-12-18 (a92d02c, no code changes)
+
+Ran the docs/HRE.md acceptance criteria in Studio on a local copy built from this branch (`build/hre.rbxl`; the cloud place was not opened). Full record: [audit-log](knowledge/audit-log/2026-12-18-hre-live-verification.md); captures in `docs/screenshots/hre-live/`.
+- **Automated:** `tests/hre.luau` and `tests/hre_fixtures.luau` OK, `tests/run_tests.luau` 51/51, `luau.compile` 49 files, `rojo build` ok.
+- **Live, single client:** 7 A/B profile pairs captured; K ×10 and character reset leave at most 1 HREGrade/HREBloom/HRELocalFill and none in A; camera and controls back after J. U, P (accent limits 1–4) and the analog switches M/N/G/Y/V and reduced motion behave as documented. HRE turns off at MatchEnd. No HRE errors in Output.
+- **Live, 2 clients:** K on one client did not change the other.
+- **Frame time:** A and B Low/Medium/High/Ultra all at the 60 Hz cap (median 16.7 ms, p95 18.0–18.1 ms; i5-11400F, RTX 4060, 1666×636 viewport). Cost below 16.7 ms not measurable on this display.
+- **Found:** accents are chosen through walls and have no shadows ([INC-17](knowledge/incidents/INC-2026-12-18-17-hre-accents-through-walls.md)); no visible leak seen in captures. No key conflicts with game keys.
+- **Not verified:** mouse clicks (INC-13), gamepad, touch devices, night threat warnings (threats disabled), the Roblox player outside Studio.
+
 ## HRE 0.4 — prototype/hre-fixtures on PR #16
 
 Local accents follow existing supermarket tubes and shelter lanterns. U isolates them in Studio. Old moving grid removed, J keeps a fixed reference lamp. No server or map edits. Passed texlua policy, mocked lifecycle and HRE checks with Config annotation stripped locally. Offline reconstruction of the supermarket generator sampled 4,218 positions per quality with 39 fitted tubes out of 90 locations. Peak counts 1/2/3/4. These are logic checks only. Pending Luau/Lune, Rojo, actual map, streaming, device performance and two-client validation. Test U in DayZero and at night before using J. See docs/HRE.md.
