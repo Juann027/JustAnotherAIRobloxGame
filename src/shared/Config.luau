@@ -632,6 +632,22 @@ Config.Security = {
 	DropFloorSearchDown = 14,
 }
 
+-- 0.7.5 dev mode (testing tool, docs/DEV_MODE.md): pause and speed up the clock, jump to a day
+-- and phase, save and load the match in memory, give items and Energy. Off outside Studio unless
+-- AllowOutsideStudio is turned on on purpose, and then only for authorized developers. Unused,
+-- it changes nothing: normal phase durations and economy values stay as they are.
+Config.DevMode = {
+	EnabledInStudio = true,
+	AllowOutsideStudio = false,
+	MaxTimeScale = 10,
+	TimeScaleOptions = { 0.5, 1, 2, 5, 10 }, -- the Dev page buttons; 0 is Pause
+	GoToStepSeconds = 1, -- simulated seconds per clock step when jumping to a day and phase
+	GoToMaxSimSeconds = 7200,
+	MaxSnapshots = 8,
+	MaxGiveQuantity = 50,
+	MaxGiveEnergy = 10,
+}
+
 Config.Survival = {
 	BaseMaxHealth = 100,
 	BaseMaxStamina = 100,

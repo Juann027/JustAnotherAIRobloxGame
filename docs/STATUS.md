@@ -1,6 +1,30 @@
 # Status and handoff
 
-## Current milestone — 0.7.4c Texture batch 2 (whole map)
+## Current milestone — 0.7.5 Dev mode (testing tool)
+
+Branch `phase/0.7.5-dev-mode`, stacked on `phase/0.7.4c-texture-batch2` (`2faacb4`), draft PR against it. Owner-authorized testing tool, not a mechanic: no economy change, no phase duration change, no new rule, no upload, no merge, no publish. Reference for every command and MCP example: [DEV_MODE](DEV_MODE.md); decision [D-004](knowledge/decisions/D-004-dev-mode.md).
+
+**Done.**
+- `src/server/DevCommands.luau` (server API, Output log `[DevMode]`, `Bridge` BindableFunction so an MCP/command-bar `require` reaches the running game) and `src/server/DevCommandsCore.luau` (pure, Lune-tested): Pause/Resume, SetTimeScale (0–10x), GoTo day+phase (optionally after Restart), SaveState/LoadState/DeleteState/ListStates (server memory, 8 slots), GiveItem (catalog, capacity, all or nothing), GiveEnergy (up to today's max), Status, Fingerprint (hash of every match state).
+- `GameManager`: the clock part of the Heartbeat is now `advanceMatchClock(dt)` (NPC expeditions, phase/ration timers, every phase change); the Heartbeat calls it with `dt * speed`, GoTo calls it in 1 s steps. New remote `RequestDevCommand`; state payload carries `DevTimeScale`. Load rebuilds shelves, expedition site, floor items, lighting, doors/windows, NPCs, character positions and host from the restored state.
+- `InventoryLogic.AddItemToBackpack` (dev only, same capacity check as a pickup). `Config.DevMode` (Studio only; `AllowOutsideStudio = false`).
+- Dossier Dev page (F8): Pause/Resume, speed tabs, four jump buttons, Save/Load A and B, +1 Energy.
+
+**Evidence — automated.** Lune 59/59: 5 new tests (gate in and out of Studio and for non-authorized players; pause/speed on the real phase clock and that the Heartbeat scales the whole clock; GoTo Day 3 Night through every dawn with the real modules: rations resolved by the fallback, production and Energy renewed each dawn, food eaten, simulated time equal to the sum of the normal phase durations; save/load identical twice, no duplicated items, live tables kept; give items within backpack/storage limits and Energy cap). The INC-15 test now counts 3 `ProxyVisibility` call sites (collect, restart, dev load). `luau.compile` 44 files, `rojo build` ok, `map/` unchanged.
+
+**Evidence — live in Studio** (`build/dev_mode2.rbxl`, MCP, captures in `docs/screenshots/0.7.5-dev-mode/`):
+- Single client, via the MCP API: Pause held 51.65 s for 3 s; 1x ran 2 s in 2 s; 10x ran 20 s in 2 s. GoTo(3, "Night") from Day 0: 811 s of match time in 0.03 s; the HUD showed Day 03 Night and HP 70/70 (missed food on the way, by the rules); GoTo backwards refused. GiveItem into a full backpack refused ("Backpack is full"). Save at Day 2 Day → fingerprint `af34f5a0`; after more items and a jump to Day 3 Night `055ddb60`; Load → `af34f5a0`, Load again → `af34f5a0`; the client showed Day 02 Day 02:30 paused.
+- Dev page: Resume and 5x clicked in the page reached the server through the remote (logged as the player's name).
+- Two clients (Studio Local Server, `ExecuteMultiplayerTestAsync(2, {})`): GoTo with Restart, items into storage, GoTo Day 2 Day, Save, more items, GoTo Day 2 Night, Load: server fingerprint equal to the saved one; both clients' last `StateSync` showed Day 2 Day 150 s, the same storage counts (the planks given after the save gone), Energy 4/4 for both, host Player1.
+- On the way, a jump with food only in backpacks after Day 1 ended the match (two days without rations), as the rules say; GoTo stopped and said why.
+
+**Not verified.** The refusals outside Studio and for a non-authorized player live (in Studio every player is authorized; covered by Lune). Save/load with an item dropped on the floor and with a human on an expedition (code path written, not exercised live). Real gamepad/touch on the Dev page.
+
+**Found, not fixed.** Studio tries to upload TexturePacks when the place loads (six 429 failures in Output) — [INC-16](knowledge/incidents/INC-2026-12-18-16-studio-texturepack-uploads.md). The Dossier closes after any Dev page button (older buttons too).
+
+**Next step.** Owner review of the draft PR. Use dev mode for the next live tests (see AGENTS.md).
+
+## Previous milestone — 0.7.4c Texture batch 2 (whole map)
 
 Branch `phase/0.7.4c-texture-batch2`, stacked on PR #13 (`phase/0.7.4b-texture-pilot`). Visual only, owner-approved: no economy change, no new mechanic, no upload, no merge, no publish. The owner imported the 22 batch 2 images (Asset Manager); their ids were checked in Studio (`MarketplaceService:GetProductInfo`: each id is an Image on the owner's account, named exactly like its file).
 

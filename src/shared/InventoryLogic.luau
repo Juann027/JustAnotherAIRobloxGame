@@ -660,6 +660,34 @@ function InventoryLogic.AddItemToContainer(
 	return true, string.format("Stored %s x%d in %s", if def then def.DisplayName else itemId, quantity, container.DisplayName)
 end
 
+-- 0.7.5 dev mode only (DevCommands): server-side insertion into a backpack, with the same
+-- capacity check as a pickup. All or nothing.
+function InventoryLogic.AddItemToBackpack(
+	state: InventoryState,
+	playerKey: string,
+	itemId: string,
+	quantity: number,
+	catalog: ItemCatalogLike
+): (boolean, string)
+	if not isPositiveInteger(quantity) then
+		return false, "Quantity must be a positive whole number"
+	end
+	local def = catalog.Get(itemId)
+	if not def then
+		return false, "Unknown item ID"
+	end
+	local bp = state.PlayerBackpacks[playerKey]
+	if not bp then
+		return false, "Backpack not found"
+	end
+	local ok, reason = canFitInto(bp.Entries, bp.Capacity, nil, itemId, quantity, nil, catalog)
+	if not ok then
+		return false, if reason == "Not enough storage capacity" then "Backpack is full" else reason
+	end
+	insertInto(state, bp.Entries, itemId, quantity, nil, nil, catalog)
+	return true, string.format("Stored %s x%d in backpack %s", def.DisplayName, quantity, playerKey)
+end
+
 function InventoryLogic.GetPrimaryContainerId(state: InventoryState): string?
 	if state.Containers.base_storage then
 		return "base_storage"

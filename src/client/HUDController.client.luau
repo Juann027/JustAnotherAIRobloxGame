@@ -542,6 +542,10 @@ local function send(channel, action, data)
 		Remotes.RequestDevAction:FireServer(action)
 		return
 	end
+	if channel == "DevCommand" then -- 0.7.5 dev mode; the server validates everything
+		Remotes.RequestDevCommand:FireServer(action, data)
+		return
+	end
 	local payload = data or {}
 	payload.Action = action
 	if action == "UpdateDraft" then

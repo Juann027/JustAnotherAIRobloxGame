@@ -721,6 +721,31 @@ return function(root, width, s, v, draw, open, send, arrivals)
 		end
 		a:button("Restart match", request("Restart"))
 		a:button("Candidate", request("Survivor", "DevSpawnCandidate"))
+		-- 0.7.5 dev mode (docs/DEV_MODE.md): the same DevCommands the MCP API calls
+		local scale = s.DevTimeScale or 1
+		detail()
+		b:section("Clock   /   " .. (scale == 0 and "paused" or scale .. "x"))
+		b:button(scale == 0 and "Resume" or "Pause", request("DevCommand", scale == 0 and "Resume" or "Pause"))
+		local speeds = {}
+		for _, x in Config.DevMode.TimeScaleOptions do
+			table.insert(speeds, x .. "x")
+		end
+		b:tabs(speeds, scale .. "x", function(opt)
+			send("DevCommand", "SetTimeScale", { Scale = tonumber(string.sub(opt, 1, -2)) })
+		end)
+		b:section("Jump to   /   Day " .. s.DayNumber .. " " .. s.Phase)
+		for _, target in { { 1, "Day" }, { 2, "Night" }, { 3, "Day" }, { 3, "Night" } } do
+			b:button(
+				"Day " .. target[1] .. " " .. target[2],
+				request("DevCommand", "GoTo", { Day = target[1], Phase = target[2] })
+			)
+		end
+		b:section("Saved states (this server, until it stops)")
+		for _, slot in { "A", "B" } do
+			b:button("Save " .. slot, request("DevCommand", "SaveState", { Slot = slot }))
+			b:button("Load " .. slot, request("DevCommand", "LoadState", { Slot = slot }))
+		end
+		b:button("+1 Energy (me)", request("DevCommand", "GiveEnergy", { Amount = 1 }))
 	end
 	return math.max(a.y, b and b.y or 0)
 end

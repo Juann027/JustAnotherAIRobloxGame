@@ -21,8 +21,9 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 | Labor, NPCs, host powers | [[incidents/INC-2026-12-15-07-labor-permissions]] |
 | Economy and simulator | [[incidents/INC-2026-12-15-03-economy-simulator]], [[lessons/L-002-fail-loudly]] |
 | Rations, composition, barter | [[incidents/INC-2026-12-15-11-minor-server-issues]] |
-| Visuals, props, map art, assets | [[incidents/INC-2026-12-15-12-owner-assets-not-integrated]], [[incidents/INC-2026-12-16-14-crt-faces-wall]], [[lessons/L-005-use-supplied-assets-first]], [[audit-log/2026-12-16-0.7.4a-asset-infrastructure]], [ASSET_IMPORT](../ASSET_IMPORT.md) |
+| Visuals, props, map art, assets | [[incidents/INC-2026-12-15-12-owner-assets-not-integrated]], [[incidents/INC-2026-12-16-14-crt-faces-wall]], [[lessons/L-005-use-supplied-assets-first]], [[audit-log/2026-12-16-0.7.4a-asset-infrastructure]], [ASSET_IMPORT](../ASSET_IMPORT.md), [[incidents/INC-2026-12-18-16-studio-texturepack-uploads]] |
 | Joining, reconnecting, composition | [[decisions/D-003-pending-owner-decisions]] (decisions 4 and 6), [[audit-log/2026-12-16-0.7.3.1-final-corrections]] |
+| Dev mode, live testing tools | [[decisions/D-004-dev-mode]], [DEV_MODE](../DEV_MODE.md), [[incidents/INC-2026-12-18-16-studio-texturepack-uploads]] |
 | Any report of a fix | [[lessons/L-004-claims-need-evidence]] |
 
 ## Folders
