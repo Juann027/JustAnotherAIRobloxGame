@@ -2,11 +2,11 @@
 id: INC-2026-12-16-13
 date: 2026-12-16
 milestone: "0.7.3.1 → 0.7.4a"
-status: fixed-verified # for the repository build; the owner's cloud place still runs 0.4.0 (see Live findings)
-certainty: confirmed-report, cause likely (stale cloud place), not reproducible on 0.7.4a
+status: fixed-verified-live # 2026-12-18: clicks no longer fire any prompt (repository build); the owner's cloud place still runs 0.4.0
+certainty: confirmed report; collection on click most likely from the stale cloud place (not re-checked there); the native trigger on click was reproduced and fixed on 0.7.4a
 agent: not attributable from Git (see agents/README)
 origin: "owner report after 88aa305; related to INC-2026-12-15-09 (87ffc0b)"
-files: [src/client/HUDController.client.luau, src/server/WorldBuilder.luau, src/server/InteractionDiagnostics.luau, default.project.json]
+files: [src/client/HUDController.client.luau, src/server/WorldBuilder.luau, src/server/InteractionDiagnostics.luau, src/shared/Config.luau, tests/run_tests.luau, default.project.json]
 tags: [incident, input, pickups]
 ---
 # Mouse buttons still collect items while the HUD shows E
@@ -32,10 +32,14 @@ So the most likely source is content in the owner's place that Rojo does not man
 - *Synced build.* Tested in a local place built from the branch with `rojo build` (`build/owner_synced.rbxl`). Output showed `[InteractionDiagnostics] build 0.7.4a`.
 - *Diagnostics false positives.* The first run listed 44 findings, all engine-injected default player scripts (`PlayerModule`, `PlayerScriptsLoader`, `RbxCharacterSounds` under `StarterPlayerScripts`). `InteractionDiagnostics` now skips them. After that: **0 findings**. Nothing unmanaged was found to remove.
 - *Mouse test.* On a supermarket pickup (the box of nails, with the owner's model, focus outline and HUD "E Collect Box of Nails"), left click and right click did **not** collect: the pickup stayed and PACK stayed 0/8. E collected it (pickup gone, PACK 1/8). The same was seen on a second pickup before the import.
-- *Remaining quirk, not fixed (out of scope).* Each click still fires the native `CollectPrompt.Triggered`; client and server both log "native prompt trigger (ignored by the server)". Cause: `createCustomPrompt` sets `KeyboardKeyCode = Enum.KeyCode.Unknown`, and mouse inputs also carry `KeyCode.Unknown`, so the engine treats a click as the prompt's key. It is harmless today because the server ignores `Triggered`. Proposed fix for a later milestone: bind the prompt to a key that the game never sends (or disable native triggering in another documented way), plus a live click test.
+- *Remaining quirk (fixed 2026-12-18, below).* Each click still fired the native `CollectPrompt.Triggered`; client and server both logged "native prompt trigger (ignored by the server)". The suspected cause was `KeyboardKeyCode = Enum.KeyCode.Unknown`; the live fix pass showed it was the gamepad key.
+
+**Fix (2026-12-18, owner-authorized).** Mouse inputs carry `KeyCode.Unknown`. Live on the unfixed build, left and right click near a pickup fired the native prompt. Moving only `KeyboardKeyCode` to F15 did not stop it; moving `GamepadKeyCode` off `Unknown` did, so the click matched the prompt's **gamepad** key. `createCustomPrompt` now keys every game prompt to `Config.World.NativePromptKeyboardKey = "F15"` and `NativePromptGamepadKey = "ButtonL2"`, keys the game never binds. E/F, gamepad X/Y and touch still go through the Input Action System and `RequestWorldInteraction`, unchanged. `InteractionDiagnostics` flags any game prompt keyed otherwise. Lune test "INC-13 mouse guard" fails on the old code and passes now: neither key may be `Unknown`/`None` or a game key, the HUD binds neither, and no source file keys a prompt (keyboard or gamepad) to `Unknown`.
+
+**Live after the fix (2026-12-18, `build/mousefix_after2.rbxl`, single client).** Left and right click on a focused door, window, container, supermarket item, dropped item, expedition item and the expedition gate: nothing happened, 0 native triggers, no "native prompt trigger" line in Output. E then worked on each (door open/close, window close, container opened storage, the three items collected, gate departed); F locked and unlocked the door and the window. Pressing the reserved F15 or ButtonL2 still fires the native prompt, which the server ignores. Real gamepad and touch were not exercised (the MCP sends gamepad buttons as keyboard input). Details: [[audit-log/2026-12-18-0.7.4a-mouse-fix-live]].
 
 **Owner action.** To play the current branch in the cloud place, sync it with the Rojo plugin (now installed in Studio with `rojo plugin install`) or open the place built by `rojo build`. Publishing stays the owner's decision.
 
-**Prevention rule.** Every live input check covers each interaction kind (door, window, container, pickup, dropped item, expedition loot). Before a live check, confirm the build version in Output and that the diagnostics list no unmanaged content.
+**Prevention rule.** Every live input check covers each interaction kind (door, window, container, pickup, dropped item, expedition loot). Before a live check, confirm the build version in Output and that the diagnostics list no unmanaged content. A prompt's keyboard **and** gamepad keys must never be `KeyCode.Unknown` (guarded by the Lune test). Count native triggers during click tests instead of only checking that nothing was collected.
 
 **Related.** [[incidents/INC-2026-12-15-09-mouse-world-interaction]], [[lessons/L-003-validate-every-entry-point]], [[lessons/L-004-claims-need-evidence]]

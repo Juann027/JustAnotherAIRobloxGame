@@ -406,8 +406,8 @@ end
 
 ------------------------------------------------------------------------------------------------
 -- M1 (0.7.3.1): world interactions no longer use ProximityPrompt.Triggered.
--- Native prompt activation (KeyboardKeyCode/GamepadKeyCode Unknown) is suspected of firing on
--- mouse buttons; the server now ignores native triggers entirely. The client's validated E/F
+-- Native prompt activation fired on mouse buttons while prompts were keyed to KeyCode.Unknown (INC-13,
+-- now keyed to an unused key); the server still ignores native triggers entirely. The client's validated E/F
 -- input (raycast focus + golden outline) fires RequestWorldInteraction(prompt, slot) and the
 -- server re-validates identity, slot, distance, line of sight and player state before dispatch.
 ------------------------------------------------------------------------------------------------

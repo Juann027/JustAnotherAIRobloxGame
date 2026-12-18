@@ -22,15 +22,34 @@ Branch `phase/0.7.4a-asset-infrastructure`, stacked on PR #11 (`fix/0.7.3.1-tech
 
 **Evidence — automated.** Lune 50/50; `luau.compile` 39 files, 0 failures; `rojo build` ok; `tools/build_map.luau` leaves `map/` unchanged.
 
-**Not verified.** Multi-client; the level 2 shelter shelves (`personal` pool, shown only after the room upgrade); inventory previews were seen to exist but not judged visually.
+### Mouse fix and live verification (2026-12-18)
+Log: [audit-log/2026-12-18-0.7.4a-mouse-fix-live](knowledge/audit-log/2026-12-18-0.7.4a-mouse-fix-live.md). Owner-authorized: the mouse fix only; no other gameplay change, no economy change, no upload, no publish. The cloud place was not opened.
+
+**Change.** Game prompts are keyed to `Config.World.NativePromptKeyboardKey = "F15"` and `NativePromptGamepadKey = "ButtonL2"` instead of `KeyCode.Unknown`. Live, the click matched the prompt's *gamepad* key `Unknown` (moving only the keyboard key did not stop it). Diagnostics and a new Lune guard keep both keys off `Unknown` ([INC-13](knowledge/incidents/INC-2026-12-16-13-mouse-collects-pickups.md)).
+
+**Seen live (single client, `build/mousefix_after2.rbxl`).** Left and right click on a focused door, window, container, supermarket item, dropped item, expedition item and gate: nothing happened, 0 native triggers, no "native prompt trigger" in Output. E worked on each; F locked and unlocked the door and the window.
+
+**Seen live (2 clients, `StudioTestService:ExecuteMultiplayerTestAsync`).**
+- Supermarket: same 24 items and owner models on both clients; an item collected by Player1 disappeared for both.
+- Test 10: a third player joining after Day 0 was removed in 1.1 s; roster and host unchanged. The refusal text was not readable (that window closes).
+- Test 12: Player2 offline at dawn was "Eligible (offline)" and fed (by the timeout fallback, not a host click); People showed "Offline", "Add to crew" disabled; a crew naming Player2 was refused ("Crew refused: Player2 is offline and cannot contribute labor."), Energy unchanged.
+- Level 2 shelves: forced in the test session (moved the cached `Lv2` models in; not reached through gameplay). Dining room and office personal shelves dressed with teddy bears, books, cards, cassettes and VHS, sitting on the boards.
+- Inventory previews: 44×44 px 3D owner models (coffee tin, candy pack, nails, toolbox, hammer), recognisable but small; the hammer is the hardest to read.
+
+**Automated.** Lune 51/51 (the new guard fails on the old code); `luau.compile` 39 files, 0 failures; `rojo build` ok; `tools/build_map.luau` leaves `map/` unchanged.
+
+**Not verified.** Test 11 (same-player reconnect): Studio gives a rejoining client a new identity, which the lobby correctly refuses. Real gamepad and touch input (the MCP sends gamepad buttons as keyboard). The cloud place.
+
+**New finding, not fixed (owner decision).** A collected expedition item's owner model stays visible: the 0.6.0 handler hides the placeholder part (Transparency 1) but not the `OwnerVisual` added in 0.7.4a. Steps and cause in the log.
 
 **Known issues (not fixed, out of scope).**
-- Each mouse click still fires the native prompt (`KeyboardKeyCode = Unknown` matches mouse input); the server ignores it. Fix proposed in INC-13.
+- Collected expedition items stay drawn (above).
+- Pressing the reserved keys F15 or gamepad L2 fires native prompts in range; the server ignores them and the diagnostics log a line.
 - Expedition pickups float about 0.5–1 stud above the floor; the loot offsets have been like that since 0.6.0.
-- Inventory previews are small (44 px) and dark; the TV corner is dark.
-- The owner's cloud place (91910920978801) still holds build 0.4.0. It was not changed or published.
+- Inventory previews are small (44 px); the TV corner is dark.
+- The owner's cloud place (91910920978801) still holds build 0.4.0, so mouse clicks there still behave as before. It was not changed or published.
 
-**Next step.** Owner review of PR #12. Sync the cloud place to the branch when the owner wants to play it there.
+**Next step.** Owner decision on the expedition item that stays visible; owner review of PR #12. Sync the cloud place to the branch only when the owner asks.
 
 ## Previous milestone — 0.7.3.1 Technical Stabilization
 

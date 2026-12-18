@@ -22,6 +22,7 @@ local StarterPlayer = game:GetService("StarterPlayer")
 local StarterGui = game:GetService("StarterGui")
 local StarterPack = game:GetService("StarterPack")
 local ProximityPromptService = game:GetService("ProximityPromptService")
+local Config = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Config"))
 
 local InteractionDiagnostics = {}
 
@@ -89,7 +90,7 @@ function InteractionDiagnostics.Scan(): { Finding }
 			elseif d:IsA("ProximityPrompt") then
 				if d:GetAttribute("InteractionId") == nil then
 					table.insert(findings, { Kind = "NativePrompt", Path = d:GetFullName() })
-				elseif d.ClickablePrompt or d.KeyboardKeyCode ~= Enum.KeyCode.Unknown or d.Style ~= Enum.ProximityPromptStyle.Custom then
+				elseif d.ClickablePrompt or d.KeyboardKeyCode.Name ~= Config.World.NativePromptKeyboardKey or d.GamepadKeyCode.Name ~= Config.World.NativePromptGamepadKey or d.Style ~= Enum.ProximityPromptStyle.Custom then
 					table.insert(findings, { Kind = "ClickablePrompt", Path = d:GetFullName() })
 				end
 			elseif d:IsA("Tool") then
@@ -101,7 +102,8 @@ function InteractionDiagnostics.Scan(): { Finding }
 end
 
 -- Prints the scan once and logs any native prompt trigger (none should ever happen: every game
--- prompt is Custom, has no key and is not clickable, and the server ignores .Triggered anyway).
+-- prompt is Custom, keyed to Config.World.NativePromptKeyboardKey and not clickable, and the server
+-- ignores .Triggered anyway).
 function InteractionDiagnostics.Run(version: string)
 	local findings = InteractionDiagnostics.Scan()
 	print(string.format("%s build %s: %d finding(s) outside the repository's input path", TAG, version, #findings))

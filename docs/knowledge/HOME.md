@@ -13,7 +13,7 @@ A learning record, not a blame record. It explains what went wrong, why the chec
 
 | System | Read first |
 |---|---|
-| World interaction, input, prompts | [[incidents/INC-2026-12-15-09-mouse-world-interaction]], [[incidents/INC-2026-12-16-13-mouse-collects-pickups]], [[lessons/L-003-validate-every-entry-point]] |
+| World interaction, input, prompts | [[incidents/INC-2026-12-15-09-mouse-world-interaction]], [[incidents/INC-2026-12-16-13-mouse-collects-pickups]], [[lessons/L-003-validate-every-entry-point]], [[audit-log/2026-12-18-0.7.4a-mouse-fix-live]] |
 | Windows, doors, locks, barricades | [[incidents/INC-2026-12-15-10-window-state-machine]], [[incidents/INC-2026-12-15-06-lock-lifecycle]], [[lessons/L-001-one-source-of-truth]], [[decisions/D-002-windows-and-barricades]], [[audit-log/2026-12-15-door-window-registration]] |
 | Base storage, production, trade, construction | [[incidents/INC-2026-12-15-01-base-storage-remote-access]], [[incidents/INC-2026-12-15-08-obsolete-containers]] |
 | Expeditions and dawn | [[incidents/INC-2026-12-15-02-expedition-remote-travel]], [[incidents/INC-2026-12-15-04-dawn-overdue-scope]], [[decisions/D-001-physical-expeditions]] |
