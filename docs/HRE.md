@@ -23,7 +23,7 @@ Durante Play, permaneça fora da câmera J. Use U para comparar apenas a luz adi
 - A distância máxima é 34 studs no mercado e 19 no abrigo. Neste último há limite vertical de 7 studs. Uma fonte em uso ganha preferência de 1,5 stud para reduzir trocas. A posição é a do personagem. Na falta de fonte elegível não há reforço.
 - HREAccent tem a cor e o alcance da fonte, sem sombras. Brilho alvo limitado a 35% do original e à intensidade de perfil, com atenuação por distância. A entrada é gradual. A saída ao perder seleção é imediata para respeitar o limite. Redução de movimento fixa a potência e remove a interpolação local.
 - A oscilação afeta somente o reforço das lanternas e dos tubos marcados Flicker. Não há simulação de apagões, consumo de energia ou desgaste.
-- Teste entre gôndolas no Dia 0, junto à lanterna da sala à noite e entre andares. Confira paredes finas e trocas de seleção, pois o cálculo não testa oclusão. No Explorer do cliente verifique ausência de HREAccent em EXIT, tubos mortos e alertas. Ao pressionar U ou K para desligar, nenhum HREAccent deve ficar ativo.
+- Teste entre gôndolas no Dia 0, junto à lanterna da sala à noite e entre andares. Confira paredes finas e trocas de seleção. A cada meio segundo, junto com a lista, um raycast da luminária até a cabeça ou o tronco do personagem descarta as fontes atrás de paredes (peças com transparência 0,95 ou mais não bloqueiam; luminárias além de 36 studs não são testadas). No Explorer do cliente verifique ausência de HREAccent em EXIT, tubos mortos e alertas. Ao pressionar U ou K para desligar, nenhum HREAccent deve ficar ativo.
 
 ## Teste rápido da versão 0.3
 

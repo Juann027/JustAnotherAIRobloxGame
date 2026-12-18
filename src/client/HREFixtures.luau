@@ -1,6 +1,8 @@
 -- Index only the authored Lighting folders. Never change a replicated Light.
 local F = {}
-function F.new(policy, world, makeLight)
+-- visible(part, p): optional line-of-sight test, refreshed with the index (INC-17).
+local CHECK_RADIUS = 36
+function F.new(policy, world, makeLight, visible)
     world = world or workspace
     makeLight = makeLight or Instance.new
     local entries, active = {}, {}
@@ -45,11 +47,18 @@ function F.new(policy, world, makeLight)
         if refresh<=0 then
             scan(market)
             refresh=0.5
+            -- A light behind a wall is never reinforced: accents have no shadows.
+            for _,e in ipairs(entries) do
+                local q = e.position
+                local dx,dy,dz = p.X-q.X,p.Y-q.Y,p.Z-q.Z
+                e.seen = not visible or dx*dx+dy*dy+dz*dz>=CHECK_RADIUS*CHECK_RADIUS
+                    or visible(e.part,p)
+            end
         end
         for _,e in ipairs(entries) do
             local s=e.source
             e.active = active[s]~=nil
-            e.enabled = s.Parent==e.part and s.Enabled and s.Brightness>0
+            e.enabled = e.seen~=false and s.Parent==e.part and s.Enabled and s.Brightness>0
                 and e.part:IsDescendantOf(world)
             e.brightness = s.Brightness
         end

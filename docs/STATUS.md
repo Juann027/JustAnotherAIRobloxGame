@@ -7,7 +7,7 @@ Ran the docs/HRE.md acceptance criteria in Studio on a local copy built from thi
 - **Live, single client:** 7 A/B profile pairs captured; K ×10 and character reset leave at most 1 HREGrade/HREBloom/HRELocalFill and none in A; camera and controls back after J. U, P (accent limits 1–4) and the analog switches M/N/G/Y/V and reduced motion behave as documented. HRE turns off at MatchEnd. No HRE errors in Output.
 - **Live, 2 clients:** K on one client did not change the other.
 - **Frame time:** A and B Low/Medium/High/Ultra all at the 60 Hz cap (median 16.7 ms, p95 18.0–18.1 ms; i5-11400F, RTX 4060, 1666×636 viewport). Cost below 16.7 ms not measurable on this display.
-- **Found:** accents are chosen through walls and have no shadows ([INC-17](knowledge/incidents/INC-2026-12-18-17-hre-accents-through-walls.md)); no visible leak seen in captures. No key conflicts with game keys.
+- **Found and fixed:** accents were chosen through walls without shadows ([INC-17](knowledge/incidents/INC-2026-12-18-17-hre-accents-through-walls.md)). Owner chose a line-of-sight raycast; now each shelter room gets only its own lantern (Lune + live Studio). No key conflicts with game keys.
 - **Not verified:** mouse clicks (INC-13), gamepad, touch devices, night threat warnings (threats disabled), the Roblox player outside Studio.
 
 ## HRE 0.4 — prototype/hre-fixtures on PR #16

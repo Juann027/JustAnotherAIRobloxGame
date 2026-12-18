@@ -79,8 +79,32 @@ anchor.CastShadow = false
 local lamp = Instance.new("PointLight")
 lamp.Range = 15
 lamp.Parent = anchor
+-- Line of sight from a fixture to the player's head or chest. Invisible parts
+-- (boundaries, glass trims) do not block; fixtures in the same folder never do.
+local sight = RaycastParams.new()
+sight.FilterType = Enum.RaycastFilterType.Exclude
+sight.IgnoreWater = true
+local function visible(part, p)
+    local from = part.Position
+    for _,lift in ipairs({1.5, 0}) do
+        local skip = {part.Parent, player.Character}
+        local origin = from
+        local goal = Vector3.new(p.X, p.Y+lift, p.Z)
+        local clear = false
+        for _=1,4 do
+            sight.FilterDescendantsInstances = skip
+            local hit = workspace:Raycast(origin, goal-origin, sight)
+            if not hit then clear = true break end
+            if hit.Instance.Transparency < 0.95 then break end
+            table.insert(skip, hit.Instance)
+            origin = hit.Position
+        end
+        if clear then return true end
+    end
+    return false
+end
 local updateFixtures,clearFixtures = require(script.Parent:WaitForChild("HREFixtures")).new(
-    require(shared:WaitForChild("HRELighting"))
+    require(shared:WaitForChild("HRELighting")), nil, nil, visible
 )
 local function disable()
     clearFixtures()

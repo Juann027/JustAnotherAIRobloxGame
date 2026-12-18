@@ -2,11 +2,11 @@
 id: INC-2026-12-18-17
 date: 2026-12-18
 milestone: HRE 0.4 (prototype/hre-fixtures, a92d02c)
-status: open
+status: fixed-verified
 certainty: confirmed # the selection through walls is confirmed; a visible leak was not seen
 agent: not attributable from Git
 origin: HRE 0.4 commits 55606ec (HREFixtures.luau) and bde8b09 (HorrorRender.client.luau)
-files: [src/client/HREFixtures.luau]
+files: [src/client/HREFixtures.luau, src/client/HorrorRender.client.luau, tests/hre_fixtures.luau]
 tags: [incident, hre, lighting]
 ---
 # HRE accent lights are chosen through walls and have no shadows
@@ -19,9 +19,9 @@ tags: [incident, hre, lighting]
 
 **Why it was missed.** The 0.4 checks were offline; the docs asked for this exact live check.
 
-**Correction.** None here (verification-only task; no code changes). Options for the owner/visual team: a raycast from the lantern to the player before choosing it, or shadows on accents in High/Ultra only.
+**Correction.** Owner chose a line-of-sight check (2026-12-18). With each 0.5 s index refresh, `HREFixtures` asks `visible(part, position)` for fixtures within 36 studs and leaves the hidden ones out of the ranking. `HorrorRender` raycasts from the fixture to the character's head (+1.5) and chest, ignoring the Lighting folder, the character and parts with Transparency ≥ 0.95. Accents keep no shadows.
 
-**Verification.** Live Studio, single client: selection lists and raycasts per room; U on/off captures in the storage room (Sunset) and secondary bedroom (Night).
+**Verification.** Before: live Studio, single client — selection lists and raycasts per room; U on/off captures in the storage room (Sunset) and secondary bedroom (Night). After the fix: Lune `tests/hre_fixtures.luau` "Fixture line of sight OK" (hidden → no accent, visible again → accent back, one check per 0.5 s, far fixtures not ray-tested); live Studio at Sunset, Ultra, room centres: each ground and upper room gets only its own lantern (storage no longer gets kitchen; pantry and secondary bedroom get none; living room no longer gets the hall lantern behind `HallWall_W_Ground_S2`); market Day 0, 30 points between gondolas unchanged (max 4), only the back row (z 94) lost tubes behind the wall. No HRE errors in Output.
 
 **Prevention rule.** Any client light that copies a map light copies its shadow setting, or the selection checks line of sight.
 

@@ -66,3 +66,6 @@ Owner request (2026-12-18): verify only. No code, colour or profile changes; no 
 - **Frame time:** under 16.7 ms it cannot be measured on a 60 Hz display, and it was measured in Studio, not in the Roblox player.
 - **Phase:** the seven A/B lab pairs share a phase (Day 1 Day), but the frame-time modes span DayZero to Day.
 - **Night threats:** threats are disabled, so night warnings could not be seen.
+
+## Follow-up: INC-17 fixed (owner chose the raycast)
+Line-of-sight check added to the 0.4 accent selection (`HREFixtures.luau`, `HorrorRender.client.luau`, test in `tests/hre_fixtures.luau`). Lune HRE suites OK, general suite 51/51, compile 49 ok, `rojo build` ok. Live in Studio (`build/hre_los.rbxl`, Sunset, Ultra): every shelter room now gets only its own lantern; the market aisles are unchanged. Details in [[incidents/INC-2026-12-18-17-hre-accents-through-walls]].

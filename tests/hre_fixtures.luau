@@ -56,3 +56,32 @@ clear()
 clear()
 assert(live==0)
 print("Fixture lifecycle OK")
+
+-- INC-17: a fixture behind a wall is not reinforced; the check follows the 0.5 s index.
+local wall, asked = false, 0
+local function see(fixture, at)
+    asked = asked+1
+    assert(fixture==part and at.Y==3)
+    return not wall
+end
+local update2,clear2 = adapter.new(policy,root,make,see)
+local function tick2() update2(0.1,{X=0,Y=3,Z=0},true,"High",2,false,0.38) end
+for i=1,6 do tick2() end
+assert(live==1 and asked>0)
+wall = true
+for i=1,6 do tick2() end
+assert(live==0)
+wall = false
+for i=1,6 do tick2() end
+assert(live==1)
+local before = asked
+for i=1,4 do tick2() end
+assert(asked-before<=1) -- not every frame
+part.Position = {X=200,Y=10,Z=0}
+before = asked
+for i=1,6 do tick2() end
+assert(asked==before and live==0) -- far fixtures are not ray-tested
+part.Position = {X=0,Y=10,Z=0}
+clear2()
+assert(live==0)
+print("Fixture line of sight OK")
