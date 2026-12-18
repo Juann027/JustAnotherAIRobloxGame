@@ -1921,7 +1921,8 @@ runTest("0.7.4a expedition items: collecting hides the owner model, restart show
 
 	local server = fs.readFile("src/server/GameManager.server.luau")
 	local _, uses = string.gsub(server, "ProxyVisibility%.SetShown%(child, ", "")
-	assertEq(uses, 2, "site pickups are hidden and reset through ProxyVisibility")
+	-- collect, restart, and (0.7.5) dev-mode load all go through ProxyVisibility
+	assertEq(uses, 3, "site pickups are hidden and reset through ProxyVisibility")
 	assertEq(string.find(server, "child.Transparency = 0", 1, true), nil, "reset no longer forces the placeholder visible")
 end)
 
@@ -2087,6 +2088,268 @@ runTest("0.7.4c texture batch 2: variants match imported ids, 20 used (outdoor g
 	local plain = build(nil)
 	assertTrue(geometry(map, "CanCollide") == geometry(plain, "CanCollide"), "collision unchanged by textures")
 	assertTrue(geometry(map, "CanQuery") == geometry(plain, "CanQuery"), "focus-ray geometry unchanged by textures")
+end)
+
+-- 0.7.5 dev mode (docs/DEV_MODE.md) -------------------------------------------------------
+local DevCore = require("../src/server/DevCommandsCore")
+
+-- deterministic text of a state, to compare before and after a save/load
+local function dump(value: any, seen: { [any]: boolean }?): string
+	if type(value) ~= "table" then
+		return tostring(value)
+	end
+	local s = seen or {}
+	if s[value] then
+		return "<cycle>"
+	end
+	s[value] = true
+	local keys = {}
+	for k in pairs(value) do
+		table.insert(keys, k)
+	end
+	table.sort(keys, function(a, b)
+		return tostring(a) < tostring(b)
+	end)
+	local parts = {}
+	for _, k in ipairs(keys) do
+		table.insert(parts, tostring(k) .. "=" .. dump(value[k], s))
+	end
+	s[value] = nil
+	return "{" .. table.concat(parts, ",") .. "}"
+end
+
+local function unitsOf(inv: any, itemId: string): number
+	local n = 0
+	local function add(entries)
+		for _, e in ipairs(entries) do
+			if e.ItemId == itemId then
+				n += e.Quantity
+			end
+		end
+	end
+	for _, bp in pairs(inv.PlayerBackpacks) do
+		add(bp.Entries)
+	end
+	for _, c in pairs(inv.Containers) do
+		add(c.Entries)
+	end
+	return n
+end
+
+-- A match with the real shared modules and the same phase-change glue as GameManager's
+-- advanceMatchClock (dawn rations with the fallback, production at dawn, Day 1 arrival).
+local function newMatch()
+	local w = {
+		m = MatchStateLogic.New(Config, false, "ThreeDay"),
+		inv = InventoryLogic.New(Config.BackpackCapacity, Config.Containers),
+		sh = ShelterLogic.New(Config),
+		prod = ProductionLogic.New(Config),
+		reg = SurvivorRegistry.New(),
+		ration = RationLogic.New(),
+	}
+	ShelterLogic.AssignHostIfNeeded(w.sh, { "101" })
+	SurvivorRegistry.EnsureHumanSurvivor(w.reg, 101, "Host", Config, 0)
+	InventoryLogic.EnsurePlayer(w.inv, "101")
+	w.step = function(dt: number)
+		local ev = MatchStateLogic.Step(w.m, dt, Config, w.sh.Defenses)
+		if ev.DawnRationFallbackTriggered then
+			local res = RationLogic.ConfirmDistribution(
+				w.ration, nil, true, SurvivorRegistry, w.reg, InventoryLogic, w.inv, ShelterLogic, w.sh, ItemCatalog, Config, w.m
+			)
+			if res.Success then
+				MatchStateLogic.CompleteDawnRation(w.m, Config)
+			end
+		end
+		if ev.DawnRationStarted then
+			local day = ev.NewDayNumber or w.m.DayNumber
+			if day == 1 and not w.reg.CompositionLocked then
+				SurvivorRegistry.LockMatchComposition(w.reg, 1, Config)
+				InventoryLogic.TransferAllBackpackToBaseWithOverflow(w.inv, "101", "base_storage", ItemCatalog)
+			elseif ev.DawnStarted then
+				ProductionLogic.AdvanceDayAtDawn(w.prod, day, w.sh, ShelterLogic, Config, w.m)
+			end
+			RationLogic.BeginSession(w.ration, day, w.reg, InventoryLogic, w.inv, ShelterLogic, w.sh, ItemCatalog, w.m)
+		end
+	end
+	return w
+end
+
+runTest("0.7.5 dev gate: Studio only by default, outside Studio only when enabled and authorized", function()
+	assertEq(Config.DevMode.EnabledInStudio, true, "on in Studio by default")
+	assertEq(Config.DevMode.AllowOutsideStudio, false, "off outside Studio by default")
+	assertEq(DevCore.CanUse(true, Config, nil), true, "Studio API call (MCP) allowed")
+	assertEq(DevCore.CanUse(true, Config, true), true, "Studio dev player allowed")
+	assertEq(DevCore.CanUse(true, Config, false), false, "Studio non-dev player refused")
+	assertEq(DevCore.CanUse(true, { DevMode = { EnabledInStudio = false } }, true), false, "turned off in Studio")
+	assertEq(DevCore.CanUse(false, Config, true), false, "live server refused even for the creator")
+	local opened = { DevMode = { AllowOutsideStudio = true } }
+	assertEq(DevCore.CanUse(false, opened, true), true, "enabled on purpose: authorized dev allowed")
+	assertEq(DevCore.CanUse(false, opened, false), false, "enabled on purpose: other players refused")
+	assertEq(DevCore.CanUse(false, opened, nil), false, "enabled on purpose: calls without a player refused")
+	-- every command goes through the gate before its handler, and the client only sends requests
+	local dev = fs.readFile("src/server/DevCommands.luau")
+	local gate = string.find(dev, "Core.CanUse(RunService:IsStudio(), Config, authorized)", 1, true)
+	local dispatch = string.find(dev, "local handler = handlers[name]", 1, true)
+	assertTrue(gate ~= nil and dispatch ~= nil and gate < dispatch, "gate checked before dispatch")
+	assertTrue(string.find(dev, "ctx.isAuthorizedDev(player)", 1, true) ~= nil, "remote callers use isAuthorizedDev")
+	assertTrue(string.find(dev, "checkRateLimit(player, \"DevCommand\")", 1, true) ~= nil, "remote is rate limited")
+	local hud = fs.readFile("src/client/HUDController.client.luau")
+	assertTrue(string.find(hud, "Remotes.RequestDevCommand:FireServer(action, data)", 1, true) ~= nil, "client only fires the remote")
+end)
+
+runTest("0.7.5 dev clock: pause stops phase, ration and NPC timers; speed multiplies them; defaults unchanged", function()
+	assertEq(DevCore.ValidateTimeScale(0, Config), true, "0 = pause")
+	assertEq(DevCore.ValidateTimeScale(0.5, Config), true, "0.5x")
+	assertEq(DevCore.ValidateTimeScale(10, Config), true, "10x")
+	assertEq(DevCore.ValidateTimeScale(10.5, Config), false, "above the max")
+	assertEq(DevCore.ValidateTimeScale(-1, Config), false, "negative")
+	assertEq(DevCore.ValidateTimeScale(0 / 0, Config), false, "NaN")
+	assertEq(DevCore.ValidateTimeScale("2", Config), false, "a string")
+
+	-- the Heartbeat runs the whole match clock (NPC runs, phase and ration timers) as dt * speed
+	local gm = fs.readFile("src/server/GameManager.server.luau")
+	assertTrue(string.find(gm, "advanceMatchClock(dt * DevCommands.GetTimeScale())", 1, true) ~= nil, "Heartbeat scales the clock")
+	local fnStart = string.find(gm, "local function advanceMatchClock(dt: number)", 1, true) :: number
+	local fnEnd = string.find(gm, "RunService.Heartbeat:Connect", fnStart, true) :: number
+	local body = string.sub(gm, fnStart, fnEnd)
+	assertTrue(string.find(body, "StepNpcExpeditions(", 1, true) ~= nil, "NPC expedition timers are in the scaled clock")
+	assertTrue(string.find(body, "MatchStateLogic.Step(matchState, dt", 1, true) ~= nil, "phase and ration timers are in the scaled clock")
+	assertTrue(string.find(body, "executeDawnRationConfirm(nil, true)", 1, true) ~= nil, "ration fallback is in the scaled clock")
+
+	-- the same scaling on the real phase clock (dawn ration phase = the ration timer)
+	local w = newMatch()
+	MatchStateLogic.SetPhase(w.m, Config.Phases.DawnRation, Config)
+	local start = w.m.PhaseTimeRemaining
+	for _ = 1, 600 do
+		w.step(1 / 60 * 0) -- 10 s of Heartbeat while paused
+	end
+	assertEq(w.m.PhaseTimeRemaining, start, "paused: ration timer did not move")
+	for _ = 1, 60 do
+		w.step(1 / 60 * 10) -- 1 s at 10x
+	end
+	assertTrue(math.abs((start - w.m.PhaseTimeRemaining) - 10) < 1e-6, "10x: 1 s took 10 s off")
+	-- unused, nothing changes: normal durations are untouched and the default speed is 1
+	assertEq(Config.PhaseDurations.Day, 150, "normal Day duration")
+	assertEq(Config.PhaseDurations.Night, 120, "normal Night duration")
+	local dev = fs.readFile("src/server/DevCommands.luau")
+	assertTrue(string.find(dev, "local timeScale = 1\n", 1, true) ~= nil, "default speed 1")
+end)
+
+runTest("0.7.5 dev go to: Day 3 Night through every dawn (rations, production), no shortcuts", function()
+	local w = newMatch()
+	for i = 1, 4 do
+		InventoryLogic.TryPickupWorldItem(w.inv, "101", "cb" .. i, "canned_beans", 1, ItemCatalog)
+		InventoryLogic.TryPickupWorldItem(w.inv, "101", "wb" .. i, "water_bottle", 1, ItemCatalog)
+	end
+	local foodBefore = unitsOf(w.inv, "canned_beans")
+	assertEq(DevCore.ValidateTarget(w.m, 3, "Night", Config), true, "Day 3 Night is ahead")
+	assertEq(DevCore.ValidateTarget(w.m, 0, "Night", Config), false, "Day 0 has no night")
+	assertEq(DevCore.ValidateTarget(w.m, 4, "Day", Config), false, "past the last day")
+	assertEq(DevCore.ValidateTarget(w.m, 2, "Dusk", Config), false, "unknown phase")
+
+	local r = DevCore.RunToTarget(w.m, 3, "Night", Config, w.step)
+	assertEq(r.Reached, true, "reached: " .. r.Reason)
+	assertEq(w.m.DayNumber, 3, "Day 3")
+	assertEq(w.m.Phase, "Night", "Night")
+	assertTrue(w.m.PhaseTimeRemaining > 0, "at the start of the night")
+	assertEq(w.ration.LastResolvedDay, 3, "three dawn rations resolved by the fallback")
+	assertEq(w.reg.CompositionLocked, true, "Day 1 arrival happened")
+	assertEq(w.prod.LastAdvancedDay, 3, "production advanced at each dawn")
+	assertEq(w.reg.LastEnergyRenewedDay, 3, "Energy renewed at each dawn")
+	local foodAfter = unitsOf(w.inv, "canned_beans")
+	assertTrue(foodAfter < foodBefore, "food was eaten on the way")
+	local normal = Config.PhaseDurations
+	local expected = normal.DayZero + 3 * normal.DawnRation + 3 * normal.Day + 3 * normal.Sunset + 2 * Config.Sandbox.SandboxNightDuration
+	assertTrue(math.abs(r.SimulatedSeconds - expected) < 1, string.format("ran the normal clock (%d s, expected %d s)", r.SimulatedSeconds, expected))
+	-- going back is refused
+	assertEq(DevCore.ValidateTarget(w.m, 2, "Day", Config), false, "the past is refused")
+	-- a dawn that cannot resolve stops instead of looping
+	local stuck = newMatch()
+	MatchStateLogic.SetPhase(stuck.m, Config.Phases.DawnRation, Config)
+	local r2 = DevCore.RunToTarget(stuck.m, 1, "Day", Config, function(dt)
+		MatchStateLogic.Step(stuck.m, dt, Config, stuck.sh.Defenses) -- fallback never confirms
+	end)
+	assertEq(r2.Reached, false, "stops when the dawn ration does not resolve")
+	assertTrue(string.find(r2.Reason, "Stuck", 1, true) ~= nil, "says why: " .. r2.Reason)
+end)
+
+runTest("0.7.5 dev save/load: restores every state exactly, twice, without duplicating items", function()
+	local w = newMatch()
+	InventoryLogic.TryPickupWorldItem(w.inv, "101", "cb1", "canned_beans", 1, ItemCatalog)
+	InventoryLogic.AddItemToContainer(w.inv, "base_storage", "wood_planks", 3, ItemCatalog)
+	local roots = { Match = w.m, Inventory = w.inv, Shelter = w.sh, Production = w.prod, Survivors = w.reg, Ration = w.ration }
+	-- a table shared between two states stays shared after a load
+	local shared = { Note = "shared" }
+	w.m.DevSharedProbe = shared
+	w.sh.DevSharedProbe = shared
+	local before = dump(roots)
+	local fpBefore = DevCore.Fingerprint(roots)
+	local liveMatch, liveInv = w.m, w.inv
+	local snap = DevCore.Capture(roots)
+
+	-- change many things
+	DevCore.RunToTarget(w.m, 1, "Day", Config, w.step)
+	InventoryLogic.AddItemToContainer(w.inv, "base_storage", "wood_planks", 5, ItemCatalog)
+	w.inv.ClaimedPickups.extra = true
+	w.reg.Survivors[SurvivorRegistry.MakeHumanId(101)].RemainingEnergy = 0
+	assertTrue(dump(roots) ~= before, "state changed")
+
+	for pass = 1, 2 do
+		assertEq(DevCore.Restore(roots, snap), true, "restored " .. pass)
+		assertEq(dump(roots), before, "identical to the saved state, pass " .. pass)
+		assertEq(DevCore.Fingerprint(roots), fpBefore, "same fingerprint, pass " .. pass)
+		assertEq(unitsOf(w.inv, "wood_planks"), 3, "planks not duplicated, pass " .. pass)
+		assertEq(unitsOf(w.inv, "canned_beans"), 1, "beans not duplicated, pass " .. pass)
+		assertTrue(w.m == liveMatch and w.inv == liveInv, "live tables kept (other code holds them)")
+		assertTrue(w.m.DevSharedProbe == w.sh.DevSharedProbe, "shared table still shared")
+		InventoryLogic.AddItemToContainer(w.inv, "base_storage", "wood_planks", 1, ItemCatalog) -- must not leak into the snapshot
+	end
+	assertEq(DevCore.Restore({ Match = w.m, Missing = {} }, snap), false, "a snapshot without a state is refused")
+	assertEq(DevCore.ValidateSlot("Day3 night-1"), true, "slot name ok")
+	assertEq(DevCore.ValidateSlot(""), false, "empty slot refused")
+	assertEq(DevCore.ValidateSlot("../x"), false, "odd characters refused")
+end)
+
+runTest("0.7.5 dev give: items through the catalog within backpack and storage limits; Energy up to today's max", function()
+	local w = newMatch()
+	local give = function(target, itemId, qty)
+		return DevCore.GiveItem(InventoryLogic, w.inv, ItemCatalog, Config, target, itemId, qty)
+	end
+	local bp = { BackpackKey = "101" }
+	assertEq(give(bp, "not_an_item", 1), false, "unknown item refused")
+	assertEq(give(bp, "canned_beans", 0), false, "zero refused")
+	assertEq(give(bp, "canned_beans", 1.5), false, "fraction refused")
+	assertEq(give(bp, "canned_beans", Config.DevMode.MaxGiveQuantity + 1), false, "over the dev max refused")
+	assertEq(give({ BackpackKey = "999" }, "canned_beans", 1), false, "no backpack refused")
+	assertEq(give({ ContainerId = "nope" }, "canned_beans", 1), false, "unknown container refused")
+	-- fill the backpack: non-stackable toolboxes take one slot each
+	local cap = w.inv.PlayerBackpacks["101"].Capacity
+	for i = 1, cap do
+		assertEq(give(bp, "toolbox", 1), true, "toolbox " .. i)
+	end
+	local fullDump = dump(w.inv)
+	local ok, msg = give(bp, "toolbox", 1)
+	assertEq(ok, false, "full backpack refused")
+	assertEq(msg, "Backpack is full", "says the backpack is full")
+	assertEq(dump(w.inv), fullDump, "nothing changed when refused")
+	-- storage: capacity respected, all or nothing
+	local storageCap = w.inv.Containers.base_storage.Capacity
+	assertEq(give({ ContainerId = "base_storage" }, "hammer", storageCap + 1 <= 50 and storageCap + 1 or 50), false, "more than storage holds refused")
+	assertEq(unitsOf(w.inv, "hammer"), 0, "no partial insert")
+	assertEq(give({ ContainerId = "base_storage" }, "wood_planks", 4), true, "planks into storage")
+	assertEq(unitsOf(w.inv, "wood_planks"), 4, "4 planks")
+
+	local rec = SurvivorRegistry.GetByUserId(w.reg, 101) :: any
+	rec.RemainingEnergy = 1
+	local okE, _, added = DevCore.GiveEnergy(rec, 10, Config)
+	assertEq(okE, true, "energy given")
+	assertEq(rec.RemainingEnergy, rec.MaxEnergy, "capped at today's max")
+	assertEq(added, rec.MaxEnergy - 1, "reports what was really added")
+	assertEq(DevCore.GiveEnergy(rec, 1, Config), false, "already full")
+	assertEq(DevCore.GiveEnergy(rec, 0, Config), false, "zero refused")
+	assertEq(DevCore.GiveEnergy(nil, 1, Config), false, "unknown survivor")
+	rec.Survival.IsAlive = false
+	assertEq(DevCore.GiveEnergy(rec, 1, Config), false, "dead survivor refused")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

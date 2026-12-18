@@ -16,6 +16,7 @@ This repository is the source of truth for an original Roblox cooperative surviv
 - **Luau/Rojo architecture, server authority & remotes**: `.agents/skills/roblox-systems/SKILL.md`
 - **Shelter rooms, containers, occupancy, maintenance & upgrades**: `.agents/skills/shelter-design/SKILL.md`
 - **Automated tests, Rojo build & live Studio QA**: `.agents/skills/playtest-qa/SKILL.md`
+- **Live tests at any day or phase (pause, speed, jump, save/load, give items)**: `docs/DEV_MODE.md` — use dev mode instead of waiting for timers or restarting.
 
 ## Permanent Delivery Principles
 - Evaluate gameplay dependencies before implementing features.

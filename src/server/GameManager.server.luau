@@ -30,6 +30,7 @@ local DoorWindowLogic = require(Shared:WaitForChild("DoorWindowLogic"))
 local ProxyVisibility = require(Shared:WaitForChild("Assets"):WaitForChild("ProxyVisibility"))
 
 local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
+local DevCommands = require(script.Parent:WaitForChild("DevCommands"))
 
 -- Create RemoteEvents folder
 local remotesFolder = ReplicatedStorage:FindFirstChild("Remotes")
@@ -55,6 +56,7 @@ local NotificationRemote = getOrCreateRemote("Notification")
 local RequestConsumeRemote = getOrCreateRemote("RequestConsume")
 local RequestRestartRemote = getOrCreateRemote("RequestRestart")
 local RequestDevActionRemote = getOrCreateRemote("RequestDevAction")
+local RequestDevCommandRemote = getOrCreateRemote("RequestDevCommand") -- 0.7.5 dev mode (DevCommands)
 local RequestInventoryActionRemote = getOrCreateRemote("RequestInventoryAction")
 local RequestShelterActionRemote = getOrCreateRemote("RequestShelterAction")
 local RequestSurvivorActionRemote = getOrCreateRemote("RequestSurvivorAction")
@@ -884,6 +886,7 @@ local function buildStatePayloadForPlayer(player: Player)
 		PhaseTotalDuration = matchState.PhaseTotalDuration,
 		DevFastMode = matchState.DevFastMode,
 		IsDevAuthorized = isAuthorizedDev(player),
+		DevTimeScale = DevCommands.GetTimeScale(),
 		InventoryContext = invContext,
 		PrimaryStorageContainerId = Config.PrimaryStorageContainerId,
 		DawnRation = RationLogic.BuildPayload(
@@ -2249,36 +2252,10 @@ syncWindowVisuals()
 syncShelterVisuals()
 applyLightingForPhase(matchState.Phase)
 
--- Main simulation loop
-local syncAccumulator = 0
-local elapsed = 0
-
-RunService.Heartbeat:Connect(function(dt: number)
-	elapsed += dt
-	if DoorWindowLogic.ExpireStale(doorWindowState, matchState, os.clock(), Config.DoorWindow.MaxInteractionAgeSeconds) > 0 then
-		broadcastState()
-	end
-	syncAccumulator += dt
-
-	-- Step server-authoritative physical Stamina & Sprint WalkSpeed (independent of daily labor Energy!)
-	if matchState.Phase ~= Config.Phases.MatchEnd then
-		for _, p in ipairs(Players:GetPlayers()) do
-			local rec = SurvivorRegistry.GetByUserId(survivorRegistry, p.UserId)
-			local char = p.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			if rec and hum and rec.Survival.IsAlive then
-				-- 0.7.2: Humanoid.MoveDirection is not replicated to the server (always 0 here), which kept
-				-- sprint from ever engaging; use the replicated horizontal velocity instead.
-				local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
-				local v = if root then root.AssemblyLinearVelocity else Vector3.zero
-				local moving = Vector3.new(v.X, 0, v.Z).Magnitude > 2
-				local wantsSprint = (playerSprintIntent[p.UserId] == true) and moving
-				local isSprinting = SurvivalLogic.StepStamina(rec.Survival, dt, wantsSprint, Config.Stamina)
-				hum.WalkSpeed = if isSprinting then Config.Stamina.SprintSpeed else Config.Stamina.WalkSpeed
-			end
-		end
-	end
-
+-- One step of the match clock: NPC expeditions, phase timers and every phase change (dawn
+-- rations with their fallback, production, consumption, night threats, match end). The
+-- Heartbeat runs it with real time; 0.7.5 dev mode runs it with paused, faster or jumped time.
+local function advanceMatchClock(dt: number)
 	-- Step timed NPC expeditions
 	if isInShelterPhase() then
 		local completedRuns = ExpeditionLogic.StepNpcExpeditions(
@@ -2421,6 +2398,190 @@ RunService.Heartbeat:Connect(function(dt: number)
 		notifyAll(matchState.OutcomeReason, if events.MatchEnded == "Victory" then "Success" else "Danger")
 		broadcastState()
 	end
+
+end
+
+-- 0.7.5 dev mode: DevCommands gets the live state and the same helpers the game uses.
+-- Load rebuilds the world from the restored state so every client sees the same thing.
+local function captureDevWorld()
+	local drops = {}
+	for _, part in ipairs(world.DroppedItemsFolder:GetChildren()) do
+		local id = part:GetAttribute("DropId")
+		if part:IsA("BasePart") and typeof(id) == "string" then
+			drops[id] = part.Position
+		end
+	end
+	local positions = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		local rp = getPlayerRootPart(p)
+		if rp then
+			positions[tostring(p.UserId)] = rp.CFrame
+		end
+	end
+	return { DropPositions = drops, PlayerCFrames = positions }
+end
+
+local function canLoadDevState(snapState: any): (boolean, string)
+	local reg = snapState.Survivors
+	for _, p in ipairs(Players:GetPlayers()) do
+		if not refusedPlayers[p] and reg.CompositionLocked and reg.Survivors[SurvivorRegistry.MakeHumanId(p.UserId)] == nil then
+			return false, p.Name .. " is not a survivor in that saved match, so it cannot be loaded with them here."
+		end
+	end
+	return true, ""
+end
+
+local function applyLoadedDevWorld(saved: any)
+	-- presence follows who is connected now
+	local connected: { [number]: boolean } = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if not refusedPlayers[p] then
+			connected[p.UserId] = true
+		end
+	end
+	for _, sid in ipairs(survivorRegistry.SurvivorOrder) do
+		local r = survivorRegistry.Survivors[sid]
+		if r and r.SurvivorType == "Human" and r.UserId and not connected[r.UserId] then
+			SurvivorRegistry.MarkHumanDisconnected(survivorRegistry, r.UserId)
+		end
+	end
+	for _, p in ipairs(Players:GetPlayers()) do
+		if connected[p.UserId] then
+			SurvivorRegistry.EnsureHumanSurvivor(survivorRegistry, p.UserId, p.Name, Config, matchState.DayNumber)
+			InventoryLogic.EnsurePlayer(inventoryState, getPlayerKey(p))
+		end
+	end
+	ShelterLogic.AssignHostIfNeeded(shelterState, playerJoinOrder)
+	-- a lock in progress belongs to the moment it started
+	for _, door in pairs(doorWindowState.Doors) do
+		door.ActiveInteraction = nil
+	end
+	for _, win in pairs(matchState.Windows) do
+		win.ActiveInteraction = nil
+	end
+	-- supermarket shelves: every pickup not yet claimed in the loaded state
+	WorldBuilder.SpawnSupermarketPickups(world.PickupsFolder)
+	for _, part in ipairs(world.PickupsFolder:GetChildren()) do
+		local id = part:GetAttribute("PickupId")
+		if typeof(id) == "string" and inventoryState.ClaimedPickups[id] then
+			part:Destroy()
+		end
+	end
+	bindPickupPrompts()
+	-- expedition site
+	for _, child in ipairs(world.ExpeditionPickupsFolder:GetChildren()) do
+		if child:IsA("BasePart") then
+			local id = child:GetAttribute("PickupId")
+			local shown = not (typeof(id) == "string" and expeditionState.CollectedSitePickups[id] == true)
+			ProxyVisibility.SetShown(child, shown)
+			local pr = child:FindFirstChildOfClass("ProximityPrompt")
+			if pr then
+				pr.Enabled = shown
+			end
+		end
+	end
+	-- items on the floor
+	world.DroppedItemsFolder:ClearAllChildren()
+	for dropId, d in pairs(inventoryState.DroppedItems) do
+		local pos = saved.DropPositions[dropId] or world.ShelterSpawns[1].Position
+		local part, pr = WorldBuilder.SpawnDroppedItem(world.DroppedItemsFolder, d.DropId, d.ItemId, d.Quantity, d.TopPortions, pos)
+		if part and pr then
+			bindDroppedItemPrompt(part, pr, d.DropId)
+		end
+	end
+	-- characters: saved position, else the area their team is in
+	for i, p in ipairs(Players:GetPlayers()) do
+		local rec = SurvivorRegistry.GetByUserId(survivorRegistry, p.UserId)
+		if rec and connected[p.UserId] then
+			local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+			if rec.Survival.IsAlive and (not hum or hum.Health <= 0) then
+				p:LoadCharacter()
+			end
+			applySurvivorToHumanoid(p, rec.Survival)
+			local rp = getPlayerRootPart(p)
+			local cf = saved.PlayerCFrames[tostring(p.UserId)]
+			if rp and cf then
+				rp.CFrame = cf
+			elseif rp and rec.Team == "Expedition" then
+				rp.CFrame = world.ExpeditionSpawns[((i - 1) % #world.ExpeditionSpawns) + 1]
+			else
+				teleportPlayerToCurrentArea(p, i)
+			end
+		end
+	end
+	syncWindowVisuals()
+	syncShelterVisuals()
+	syncNPCVisuals()
+	applyLightingForPhase(matchState.Phase)
+	broadcastState()
+end
+
+DevCommands.Bind({
+	remote = RequestDevCommandRemote,
+	matchState = matchState,
+	inventoryState = inventoryState,
+	survivorRegistry = survivorRegistry,
+	InventoryLogic = InventoryLogic,
+	SurvivorRegistry = SurvivorRegistry,
+	ItemCatalog = ItemCatalog,
+	roots = {
+		Match = matchState,
+		Inventory = inventoryState,
+		Shelter = shelterState,
+		Production = productionState,
+		Expedition = expeditionState,
+		Trade = tradeState,
+		Survivors = survivorRegistry,
+		Ration = rationSession,
+		DoorWindow = doorWindowState,
+	},
+	advanceClock = advanceMatchClock,
+	restart = function()
+		restartMatch(nil)
+	end,
+	captureWorld = captureDevWorld,
+	canLoad = canLoadDevState,
+	applyLoadedWorld = applyLoadedDevWorld,
+	isAuthorizedDev = isAuthorizedDev,
+	checkRateLimit = checkRateLimit,
+	broadcast = broadcastState,
+	notifyAll = function(msg: string)
+		notifyAll(msg, "Info")
+	end,
+	notifyPlayer = notifyPlayer,
+})
+
+-- Main simulation loop
+local syncAccumulator = 0
+local elapsed = 0
+
+RunService.Heartbeat:Connect(function(dt: number)
+	elapsed += dt
+	if DoorWindowLogic.ExpireStale(doorWindowState, matchState, os.clock(), Config.DoorWindow.MaxInteractionAgeSeconds) > 0 then
+		broadcastState()
+	end
+	syncAccumulator += dt
+
+	-- Step server-authoritative physical Stamina & Sprint WalkSpeed (independent of daily labor Energy!)
+	if matchState.Phase ~= Config.Phases.MatchEnd then
+		for _, p in ipairs(Players:GetPlayers()) do
+			local rec = SurvivorRegistry.GetByUserId(survivorRegistry, p.UserId)
+			local char = p.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if rec and hum and rec.Survival.IsAlive then
+				-- 0.7.2: Humanoid.MoveDirection is not replicated to the server (always 0 here), which kept
+				-- sprint from ever engaging; use the replicated horizontal velocity instead.
+				local root = char:FindFirstChild("HumanoidRootPart") :: BasePart?
+				local v = if root then root.AssemblyLinearVelocity else Vector3.zero
+				local moving = Vector3.new(v.X, 0, v.Z).Magnitude > 2
+				local wantsSprint = (playerSprintIntent[p.UserId] == true) and moving
+				local isSprinting = SurvivalLogic.StepStamina(rec.Survival, dt, wantsSprint, Config.Stamina)
+				hum.WalkSpeed = if isSprinting then Config.Stamina.SprintSpeed else Config.Stamina.WalkSpeed
+			end
+		end
+	end
+
+	advanceMatchClock(dt * DevCommands.GetTimeScale())
 
 	updateThreatVisuals(elapsed)
 
