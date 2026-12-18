@@ -1832,6 +1832,86 @@ runTest("0.7.4a input guard: owner models and asset code add no native input pat
 	assertTrue(string.find(project, "assets/source", 1, true) == nil, "owner source pack is not synced into the game")
 end)
 
+runTest("INC-13 mouse guard: game prompts are never keyed to KeyCode.Unknown (mouse clicks match it)", function()
+	-- Seen live (2026-12-18): with GamepadKeyCode = Unknown every left/right click fired the prompt,
+	-- even with the keyboard key moved off Unknown. Both native keys must stay off Unknown.
+	local hud = fs.readFile("src/client/HUDController.client.luau")
+	local gameKeys = { "Unknown", "None", "E", "F", "LeftShift", "I", "B", "R", "H", "T", "Backspace",
+		"ButtonX", "ButtonY", "ButtonA", "ButtonB", "ButtonL3", "ButtonSelect", "ButtonStart", "DPadUp" }
+	for _, field in ipairs({ "NativePromptKeyboardKey", "NativePromptGamepadKey" }) do
+		local key = (Config.World :: any)[field]
+		assertTrue(type(key) == "string" and key ~= "", "Config.World." .. field .. " is a key name")
+		for _, forbidden in ipairs(gameKeys) do
+			assertTrue(key ~= forbidden, field .. " is not " .. forbidden .. " (Unknown matches mouse buttons; the rest are game keys)")
+		end
+		assertEq(string.find(hud, "KeyCode." .. key, 1, true), nil, "the HUD binds nothing to the native prompt key " .. key)
+		assertEq(string.find(hud, "\"" .. key .. "\"", 1, true), nil, "the HUD reads no input named " .. key)
+	end
+	local builder = fs.readFile("src/server/WorldBuilder.luau")
+	assertEq(string.find(builder, "KeyboardKeyCode = Enum.KeyCode.Unknown", 1, true), nil, "createCustomPrompt does not key prompts to Unknown")
+	assertEq(string.find(builder, "GamepadKeyCode = Enum.KeyCode.Unknown", 1, true), nil, "createCustomPrompt does not key the gamepad to Unknown")
+	assertTrue(string.find(builder, "Config.World.NativePromptKeyboardKey", 1, true) ~= nil, "createCustomPrompt reads the keyboard key")
+	assertTrue(string.find(builder, "Config.World.NativePromptGamepadKey", 1, true) ~= nil, "createCustomPrompt reads the gamepad key")
+	local _, promptCount = string.gsub(builder, "Instance.new%(\"ProximityPrompt\"%)", "")
+	assertEq(promptCount, 1, "WorldBuilder makes prompts in one place only (createCustomPrompt)")
+	-- no other source file may key a prompt to Unknown again
+	local function walk(dir: string)
+		for _, name in ipairs(fs.readDir(dir)) do
+			local p = dir .. "/" .. name
+			if fs.isDir(p) then
+				walk(p)
+			elseif string.match(name, "%.luau$") then
+				local src = fs.readFile(p)
+				assertEq(string.find(src, "KeyboardKeyCode = Enum.KeyCode.Unknown", 1, true), nil, p .. " keys no prompt to Unknown")
+				assertEq(string.find(src, "GamepadKeyCode = Enum.KeyCode.Unknown", 1, true), nil, p .. " keys no prompt's gamepad to Unknown")
+			end
+		end
+	end
+	walk("src")
+end)
+
+-- Live check 2026-12-18: a collected expedition item hid only its proxy part, so the owner model
+-- stayed drawn; a match restart set the proxy back to Transparency 0 around the owner model.
+runTest("0.7.4a expedition items: collecting hides the owner model, restart shows it without the placeholder", function()
+	local roblox = require("@lune/roblox")
+	local ProxyVisibility = require("../src/shared/Assets/ProxyVisibility")
+	local proxy = roblox.Instance.new("Part")
+	proxy.Transparency = 1 -- AttachToProxy hides the placeholder
+	local visual = roblox.Instance.new("Model")
+	visual.Name = "OwnerVisual"
+	visual.Parent = proxy
+	local body = roblox.Instance.new("Part")
+	body.Transparency = 0
+	body.Parent = visual
+	local glass = roblox.Instance.new("Part")
+	glass.Transparency = 0.4
+	glass.Parent = visual
+
+	ProxyVisibility.SetShown(proxy, false)
+	assertEq(proxy.Transparency, 1, "collected: proxy hidden")
+	assertEq(proxy.CanCollide, false, "collected: proxy does not collide")
+	assertEq(body.Transparency, 1, "collected: owner model hidden")
+	assertEq(glass.Transparency, 1, "collected: see-through part hidden")
+
+	ProxyVisibility.SetShown(proxy, true)
+	assertEq(proxy.Transparency, 1, "restart: placeholder stays hidden under the owner model")
+	assertEq(proxy.CanCollide, true, "restart: proxy collides again")
+	assertEq(body.Transparency, 0, "restart: owner model shown")
+	assertTrue(math.abs(glass.Transparency - 0.4) < 1e-6, "restart: see-through part keeps its own transparency")
+
+	-- a proxy with no owner model still shows its placeholder
+	local plain = roblox.Instance.new("Part")
+	ProxyVisibility.SetShown(plain, false)
+	assertEq(plain.Transparency, 1, "plain proxy hidden")
+	ProxyVisibility.SetShown(plain, true)
+	assertEq(plain.Transparency, 0, "plain proxy shown")
+
+	local server = fs.readFile("src/server/GameManager.server.luau")
+	local _, uses = string.gsub(server, "ProxyVisibility%.SetShown%(child, ", "")
+	assertEq(uses, 2, "site pickups are hidden and reset through ProxyVisibility")
+	assertEq(string.find(server, "child.Transparency = 0", 1, true), nil, "reset no longer forces the placeholder visible")
+end)
+
 runTest("0.7.4b texture pilot: variants match uploaded ids, living room uses them, lining and decals are inert", function()
 	local roblox = require("@lune/roblox")
 	local serde = require("@lune/serde")

@@ -816,6 +816,14 @@ Config.World = {
 	ExpeditionOrigin = { X = 260, Y = 0, Z = 260 },
 	MaxPickupDistance = 16,
 	MaxInteractDistance = 18,
+	-- INC-2026-12-16-13: the engine's native keys for every game ProximityPrompt. Mouse buttons carry
+	-- KeyCode.Unknown, and a prompt whose GamepadKeyCode was Unknown fired on every left or right click
+	-- (seen live: changing only the keyboard key did not stop it; changing the gamepad key did). The game
+	-- never fires prompts natively (E/F and gamepad X/Y go through the Input Action System and
+	-- RequestWorldInteraction), so both native keys are keys the game never uses. Never set either to
+	-- "Unknown", or to a key the game binds (E, F, ButtonX, ButtonY, ...).
+	NativePromptKeyboardKey = "F15",
+	NativePromptGamepadKey = "ButtonL2",
 }
 
 -- 0.7.4a: the owner's original model library (A01-A06). Visual only: no item, loot, price or

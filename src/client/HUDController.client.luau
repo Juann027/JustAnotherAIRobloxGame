@@ -54,7 +54,7 @@ end
 -- Replaces the 0.7.1 "last shown prompt" behaviour. Every frame the client raycasts from the camera
 -- through the pointer (mouse / screen centre on gamepad / last tap on touch). Only the Interactable
 -- that is actually targeted (in range, not behind a wall) gets the golden outline and the action list,
--- and only its prompts can be triggered. Prompts have no native key (server sets KeyCode Unknown),
+-- and only its prompts can be triggered. Prompts are keyed to an unused key (Config.World.NativePromptKeyboardKey),
 -- so E / F can never fire an unselected object. Server validation is unchanged (Triggered remote path).
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
@@ -341,7 +341,7 @@ ProximityPromptService.PromptHidden:Connect(function(prompt: ProximityPrompt)
 	shownPrompts[prompt] = nil
 end)
 -- 0.7.4a diagnostics (INC-2026-12-16-13): a native prompt trigger should never happen, because every
--- game prompt is Custom, keyless and not clickable. If one does, say which prompt and which input did it.
+-- game prompt is Custom, keyed to an unused key and not clickable. If one does, say which prompt and which input did it.
 ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt)
 	warn(string.format("[InteractionDiagnostics] client saw a native prompt trigger: %s (last input %s)", prompt:GetFullName(), UserInputService:GetLastInputType().Name))
 end)

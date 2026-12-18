@@ -110,8 +110,9 @@ local function createCustomPrompt(props: {
 	prompt.ActionText = props.ActionText
 	prompt.ObjectText = props.ObjectText
 	prompt.HoldDuration = 0 -- Immediate activation for ordinary interactions
-	prompt.KeyboardKeyCode = Enum.KeyCode.Unknown
-	prompt.GamepadKeyCode = Enum.KeyCode.Unknown
+	-- INC-13: never Unknown, which every mouse click matches; see Config.World.NativePrompt*Key
+	prompt.KeyboardKeyCode = (Enum.KeyCode :: any)[Config.World.NativePromptKeyboardKey]
+	prompt.GamepadKeyCode = (Enum.KeyCode :: any)[Config.World.NativePromptGamepadKey]
 	prompt.Exclusivity = Enum.ProximityPromptExclusivity.AlwaysShow
 	prompt.ClickablePrompt = false
 	prompt.MaxActivationDistance = props.MaxDistance or 11

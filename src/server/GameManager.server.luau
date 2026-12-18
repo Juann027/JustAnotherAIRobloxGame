@@ -27,6 +27,7 @@ local SurvivorRegistry = require(Shared:WaitForChild("SurvivorRegistry"))
 local MatchStateLogic = require(Shared:WaitForChild("MatchStateLogic"))
 local RationLogic = require(Shared:WaitForChild("RationLogic"))
 local DoorWindowLogic = require(Shared:WaitForChild("DoorWindowLogic"))
+local ProxyVisibility = require(Shared:WaitForChild("Assets"):WaitForChild("ProxyVisibility"))
 
 local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
 
@@ -406,8 +407,8 @@ end
 
 ------------------------------------------------------------------------------------------------
 -- M1 (0.7.3.1): world interactions no longer use ProximityPrompt.Triggered.
--- Native prompt activation (KeyboardKeyCode/GamepadKeyCode Unknown) is suspected of firing on
--- mouse buttons; the server now ignores native triggers entirely. The client's validated E/F
+-- Native prompt activation fired on mouse buttons while prompts were keyed to KeyCode.Unknown (INC-13,
+-- now keyed to an unused key); the server still ignores native triggers entirely. The client's validated E/F
 -- input (raycast focus + golden outline) fires RequestWorldInteraction(prompt, slot) and the
 -- server re-validates identity, slot, distance, line of sight and player state before dispatch.
 ------------------------------------------------------------------------------------------------
@@ -1077,8 +1078,8 @@ local function bindExpeditionPrompts()
 					)
 					if ok then
 						pr.Enabled = false
-						child.Transparency = 1
-						child.CanCollide = false
+						-- hides the owner model too (it stayed visible after collection before)
+						ProxyVisibility.SetShown(child, false)
 						notifyPlayer(player, "Scavenged: " .. msg, "Success")
 						broadcastState()
 					else
@@ -1148,8 +1149,8 @@ end
 local function resetExpeditionSiteVisuals()
 	for _, child in ipairs(world.ExpeditionPickupsFolder:GetChildren()) do
 		if child:IsA("BasePart") then
-			child.Transparency = 0
-			child.CanCollide = true
+			-- the placeholder stays hidden when an owner model is drawn inside it
+			ProxyVisibility.SetShown(child, true)
 			local pr = child:FindFirstChildOfClass("ProximityPrompt")
 			if pr then
 				pr.Enabled = true
