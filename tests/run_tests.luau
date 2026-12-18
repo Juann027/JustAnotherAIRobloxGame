@@ -1484,7 +1484,7 @@ runTest("0.7.3.1 final: disconnected Home survivors can be fed but cannot work, 
 end)
 
 runTest("0.7.3.1 final: door reinforcement only on physical doors; voluntary labor still works; version", function()
-	assertEq(Config.Version, "0.7.3.1", "Config.Version updated")
+	assertEq(Config.Version, "0.7.4a", "Config.Version updated")
 	assertEq(ShelterLogic.IsPhysicalDoor(Config, "front_door"), true, "front door is physical")
 	assertEq(ShelterLogic.IsPhysicalDoor(Config, "pantry_door"), false, "pantry door has no rig")
 
@@ -1605,6 +1605,311 @@ runTest("0.7.3.1 labor: invalid crew selections are refused, never substituted",
 	assertEq(bad, nil, "malformed selection refused")
 	local own = SurvivorRegistry.ValidateLaborContributors(reg, 202, false, { p2.SurvivorId })
 	assertEq(own and own[1], p2.SurvivorId, "a non-host may still volunteer their own labor")
+end)
+
+-- 16. 0.7.4a Owner asset infrastructure (registry, shelf layout, map markers, input guards)
+local OwnerManifest = require("../src/shared/Assets/OwnerAssetManifest")
+local AssetRegistry = require("../src/shared/Assets/AssetRegistry")
+local AssetFit = require("../src/shared/Assets/AssetFit")
+
+runTest("0.7.4a registry: all 55 owner models registered once, mappings point at real items", function()
+	assertEq(#OwnerManifest, 55, "manifest lists the 55 FBX of batches A01-A06")
+	local batches = {}
+	for _, a in ipairs(OwnerManifest) do
+		assertTrue(AssetRegistry.Get(a.Name) ~= nil, "registered: " .. a.Name)
+		assertTrue(fs.isFile(a.Source), "source FBX kept in the repository: " .. a.Source)
+		assertTrue(a.SizeM.X > 0 and a.SizeM.Y > 0 and a.SizeM.Z > 0, "measured size: " .. a.Name)
+		batches[a.Batch] = (batches[a.Batch] or 0) + 1
+	end
+	for _, b in ipairs({ "A01", "A02", "A03", "A04", "A05", "A06" }) do
+		assertTrue((batches[b] or 0) > 0, "batch present " .. b)
+	end
+	local mappedItems = 0
+	for _, a in ipairs(OwnerManifest) do
+		local e = AssetRegistry.Get(a.Name)
+		for _, itemId in ipairs(e.ItemIds or {}) do
+			local def = ItemCatalog.Get(itemId)
+			assertTrue(def ~= nil, "registry item exists in ItemCatalog: " .. itemId)
+			assertEq(AssetRegistry.ForItem(itemId), e, "ForItem round trip " .. itemId)
+			mappedItems += 1
+		end
+		for _, key in ipairs(e.AssetKeys or {}) do
+			assertEq(AssetRegistry.ForAssetKey(key), e, "ForAssetKey round trip " .. key)
+		end
+		if e.Kind == "Collectible" then
+			assertTrue(e.ItemIds ~= nil and #e.ItemIds > 0, "collectible has an item: " .. a.Name)
+		else
+			assertTrue(e.ItemIds == nil or #e.ItemIds == 0, "decor/furniture never maps to a collectible item: " .. a.Name)
+		end
+	end
+	assertEq(mappedItems, 13, "13 collectible items get an owner model")
+	-- every pickup AssetKey of a mapped item matches the catalog's own AssetKey
+	for _, a in ipairs(OwnerManifest) do
+		local e = AssetRegistry.Get(a.Name)
+		for _, itemId in ipairs(e.ItemIds or {}) do
+			local def = ItemCatalog.Get(itemId)
+			assertEq(AssetRegistry.ForAssetKey(def.AssetKey), e, "catalog AssetKey resolves to the same model " .. itemId)
+		end
+	end
+	for _, pool in ipairs(AssetRegistry.PoolNames()) do
+		assertTrue(#AssetRegistry.Pool(pool) > 0, "pool not empty " .. pool)
+	end
+end)
+
+runTest("0.7.4a shelf layout: deterministic, inside the shelf, under the clearance, capped", function()
+	local models = {}
+	for _, name in ipairs(AssetRegistry.Pool("canned")) do
+		local w, h, d = AssetRegistry.SizeStuds(name, Config.Assets)
+		table.insert(models, { Name = name, W = w, D = d, H = h })
+	end
+	local opts = { Length = 9.5, Depth = 1.6, Clearance = 1.6, Models = models, Seed = AssetFit.Seed("Workspace.AuthoredMap.Gondola"), Gap = 0.06, MaxRows = 2 }
+	local a = AssetFit.PlanShelf(opts)
+	local b = AssetFit.PlanShelf(opts)
+	assertTrue(#a > 4, "a shelf gets several facings")
+	assertEq(#a, #b, "same seed, same layout")
+	for i, p in ipairs(a) do
+		assertEq(p.Name, b[i].Name, "same product at " .. i)
+		assertEq(p.Along, b[i].Along, "same position at " .. i)
+		assertTrue(p.Along - p.W / 2 >= -1e-6 and p.Along + p.W / 2 <= opts.Length + 1e-6, "inside the run")
+		assertTrue(p.Across - p.D / 2 >= -1e-6 and p.Across + p.D / 2 <= opts.Depth + 1e-6, "inside the depth")
+		assertTrue(p.H <= opts.Clearance, "under the next shelf")
+	end
+	opts.MaxItems = 3
+	assertEq(#AssetFit.PlanShelf(opts), 3, "budget respected")
+	opts.MaxItems = nil
+	opts.Clearance = 0.1
+	assertEq(#AssetFit.PlanShelf(opts), 0, "nothing fits under a too-low shelf")
+	assertEq(AssetFit.TileCount(10, 3), 3, "tiles a counter run")
+	assertEq(AssetFit.TileCount(1, 3), 1, "at least one cabinet")
+end)
+
+-- Live check 2026-12-16: sibling decor volumes share one full name, so every household facing got the
+-- same seed and layout, and 10 of the 55 models never reached a shelf. The seed now includes the
+-- volume's position, and the generator stays exact in double precision.
+runTest("0.7.4a shelf variety: same-named volumes differ and every fitting pool model reaches a shelf", function()
+	local roblox = require("@lune/roblox")
+	local MapKit = require("../src/server/Map/MapKit")
+	local ShelterMap = require("../src/server/Map/ShelterMap")
+	local SupermarketMap = require("../src/server/Map/SupermarketMap")
+	local AssembleMap = require("../src/server/Map/AssembleMap")
+	local Kit = MapKit({ Instance = roblox.Instance, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, Enum = roblox.Enum, UDim2 = roblox.UDim2, Font = roblox.Font })
+	local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
+	-- Parent it like the live place so GetFullName() (part of the seed) matches what clients compute.
+	local ws = roblox.Instance.new("Folder")
+	ws.Name = "Workspace"
+	map.Parent = ws
+	local FRONTS = { ["-Z"] = { 0, 0, -1 }, ["+Z"] = { 0, 0, 1 }, ["-X"] = { -1, 0, 0 }, ["+X"] = { 1, 0, 0 } }
+	local placedByPool, fitsByPool, seeds = {}, {}, {}
+	local duplicateSeeds = 0
+	local emptyWithFit = 0
+	local plannedTotal = 0
+	for _, v in map:GetDescendants() do
+		local pool = v:GetAttribute("DecorPool")
+		if typeof(pool) == "string" and v:IsA("BasePart") then
+			local f = FRONTS[tostring(v:GetAttribute("DecorFront") or "-Z")] or FRONTS["-Z"]
+			local alongX = math.abs(f[1]) < 0.5
+			local length = if alongX then v.Size.X else v.Size.Z
+			local depth = if alongX then v.Size.Z else v.Size.X
+			local cl = v:GetAttribute("DecorClearance")
+			local clearance = if typeof(cl) == "number" then cl else v.Size.Y
+			local models = {}
+			for _, name in ipairs(AssetRegistry.Pool(pool)) do
+				local w, h, d = AssetRegistry.SizeStuds(name, Config.Assets)
+				table.insert(models, { Name = name, W = w, D = d, H = h })
+				if h <= clearance and d <= depth and w <= length then
+					fitsByPool[pool] = fitsByPool[pool] or {}
+					fitsByPool[pool][name] = true
+				end
+			end
+			local p = v.CFrame.Position
+			local seed = AssetFit.VolumeSeed(v:GetFullName(), p.X, p.Y, p.Z)
+			if seeds[seed] then
+				duplicateSeeds += 1
+			end
+			seeds[seed] = true
+			local plan = AssetFit.PlanShelf({ Length = length, Depth = depth, Clearance = clearance, Models = models, Seed = seed, Gap = Config.Assets.ShelfDecorGap, MaxRows = Config.Assets.ShelfDecorMaxRows })
+			plannedTotal += #plan
+			local anyFit = false
+			for _, m in ipairs(models) do
+				if m.H <= clearance and m.D <= depth and m.W <= length then
+					anyFit = true
+				end
+			end
+			if anyFit and #plan == 0 then
+				emptyWithFit += 1
+			end
+			placedByPool[pool] = placedByPool[pool] or {}
+			for _, item in ipairs(plan) do
+				placedByPool[pool][item.Name] = true
+			end
+		end
+	end
+	assertEq(duplicateSeeds, 0, "every decor volume gets its own seed")
+	assertEq(emptyWithFit, 0, "a volume that some model fits is never left empty")
+	assertTrue(plannedTotal <= Config.Assets.MaxShelfDecorModels, "shelf decor budget covers every volume (" .. plannedTotal .. " planned)")
+	for pool, names in pairs(fitsByPool) do
+		for name in pairs(names) do
+			assertTrue(placedByPool[pool] and placedByPool[pool][name] == true, "pool " .. pool .. " places " .. name)
+		end
+	end
+	-- every shelf model fits at least one volume of one of its pools (the two tall backpacks did not)
+	for _, e in ipairs(AssetRegistry.Entries) do
+		if e.Pools then
+			local fitsSomewhere = false
+			for _, pool in ipairs(e.Pools) do
+				if fitsByPool[pool] and fitsByPool[pool][e.ModelName] then
+					fitsSomewhere = true
+				end
+			end
+			assertTrue(fitsSomewhere, e.ModelName .. " fits a shelf of its pools")
+		end
+	end
+end)
+
+runTest("0.7.4a map: owner pivots and shelf decor volumes are authored, decor is never loot", function()
+	local roblox = require("@lune/roblox")
+	local MapKit = require("../src/server/Map/MapKit")
+	local ShelterMap = require("../src/server/Map/ShelterMap")
+	local SupermarketMap = require("../src/server/Map/SupermarketMap")
+	local AssembleMap = require("../src/server/Map/AssembleMap")
+	local Kit = MapKit({ Instance = roblox.Instance, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, Enum = roblox.Enum, UDim2 = roblox.UDim2, Font = roblox.Font })
+	local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
+	local pivots, volumes, keys = 0, 0, {}
+	local poolsUsed = {}
+	for _, d in map:GetDescendants() do
+		if d:GetAttribute("OwnerPivot") ~= nil then
+			pivots += 1
+			local key = d:GetAttribute("AssetKey")
+			assertTrue(AssetRegistry.ForAssetKey(key) ~= nil, "owner pivot key is registered: " .. tostring(key))
+			keys[key] = true
+		end
+		local pool = d:GetAttribute("DecorPool")
+		if pool ~= nil then
+			volumes += 1
+			poolsUsed[pool] = true
+			assertTrue(#AssetRegistry.Pool(pool) > 0, "decor pool exists: " .. tostring(pool))
+			assertEq(d:GetAttribute("ItemId"), nil, "decor volume carries no item")
+			assertEq(d:FindFirstChildWhichIsA("ProximityPrompt"), nil, "decor volume has no prompt")
+			assertTrue(d:GetAttribute("DecorClearance") > 0, "decor clearance set")
+		end
+	end
+	assertTrue(pivots >= 20, "furniture, electronics and spots marked (" .. pivots .. ")")
+	assertTrue(volumes >= 100, "supermarket and shelter shelves marked (" .. volumes .. ")")
+	for _, pool in ipairs({ "canned", "soup_dry", "snacks", "beverages", "water", "household", "checkout", "bakery", "pharmacy", "hardware" }) do
+		assertTrue(poolsUsed[pool] == true, "supermarket pool used: " .. pool)
+	end
+	for _, key in ipairs({ "prop_shelter_refrigerator", "prop_furniture_couch", "prop_electronics_crt_tv", "prop_electronics_security_camera" }) do
+		assertTrue(keys[key] == true, "pivot present for " .. key)
+	end
+	-- loot slots unchanged: same count and same items as before 0.7.4a (decor adds none)
+	local lootCount = 0
+	for _, d in map:GetDescendants() do
+		if d.Parent and d.Parent.Name == "LootSlots" then
+			lootCount += 1
+			assertTrue(d:GetAttribute("FacingYaw") ~= nil, "loot slot has a facing for the owner model")
+		end
+	end
+	assertEq(lootCount, 24, "Day Zero supermarket keeps 24 loot slots")
+end)
+
+runTest("0.7.4a input guard: owner models and asset code add no native input path", function()
+	local files = {
+		"src/shared/Assets/OwnerModels.luau",
+		"src/shared/Assets/OwnerPropMotion.luau",
+		"src/server/OwnerAssetDresser.luau",
+		"src/client/OwnerAssets.client.luau",
+	}
+	for _, path in ipairs(files) do
+		local src = fs.readFile(path)
+		for _, banned in ipairs({ "Instance.new(\"ProximityPrompt\")", "Instance.new(\"ClickDetector\")", "Instance.new(\"DragDetector\")", ".Triggered", "MouseButton1", "MouseClick" }) do
+			assertTrue(string.find(src, banned, 1, true) == nil, path .. " must not use " .. banned)
+		end
+	end
+	local models = fs.readFile("src/shared/Assets/OwnerModels.luau")
+	assertTrue(string.find(models, "\"ProximityPrompt\", \"ClickDetector\", \"DragDetector\"", 1, true) ~= nil, "clones strip prompts, click and drag detectors")
+	-- the owner's sample scripts still create native prompts: they must never be synced as game code
+	local project = fs.readFile("default.project.json")
+	assertTrue(string.find(project, "assets/source", 1, true) == nil, "owner source pack is not synced into the game")
+end)
+
+runTest("INC-13 mouse guard: game prompts are never keyed to KeyCode.Unknown (mouse clicks match it)", function()
+	-- Seen live (2026-12-18): with GamepadKeyCode = Unknown every left/right click fired the prompt,
+	-- even with the keyboard key moved off Unknown. Both native keys must stay off Unknown.
+	local hud = fs.readFile("src/client/HUDController.client.luau")
+	local gameKeys = { "Unknown", "None", "E", "F", "LeftShift", "I", "B", "R", "H", "T", "Backspace",
+		"ButtonX", "ButtonY", "ButtonA", "ButtonB", "ButtonL3", "ButtonSelect", "ButtonStart", "DPadUp" }
+	for _, field in ipairs({ "NativePromptKeyboardKey", "NativePromptGamepadKey" }) do
+		local key = (Config.World :: any)[field]
+		assertTrue(type(key) == "string" and key ~= "", "Config.World." .. field .. " is a key name")
+		for _, forbidden in ipairs(gameKeys) do
+			assertTrue(key ~= forbidden, field .. " is not " .. forbidden .. " (Unknown matches mouse buttons; the rest are game keys)")
+		end
+		assertEq(string.find(hud, "KeyCode." .. key, 1, true), nil, "the HUD binds nothing to the native prompt key " .. key)
+		assertEq(string.find(hud, "\"" .. key .. "\"", 1, true), nil, "the HUD reads no input named " .. key)
+	end
+	local builder = fs.readFile("src/server/WorldBuilder.luau")
+	assertEq(string.find(builder, "KeyboardKeyCode = Enum.KeyCode.Unknown", 1, true), nil, "createCustomPrompt does not key prompts to Unknown")
+	assertEq(string.find(builder, "GamepadKeyCode = Enum.KeyCode.Unknown", 1, true), nil, "createCustomPrompt does not key the gamepad to Unknown")
+	assertTrue(string.find(builder, "Config.World.NativePromptKeyboardKey", 1, true) ~= nil, "createCustomPrompt reads the keyboard key")
+	assertTrue(string.find(builder, "Config.World.NativePromptGamepadKey", 1, true) ~= nil, "createCustomPrompt reads the gamepad key")
+	local _, promptCount = string.gsub(builder, "Instance.new%(\"ProximityPrompt\"%)", "")
+	assertEq(promptCount, 1, "WorldBuilder makes prompts in one place only (createCustomPrompt)")
+	-- no other source file may key a prompt to Unknown again
+	local function walk(dir: string)
+		for _, name in ipairs(fs.readDir(dir)) do
+			local p = dir .. "/" .. name
+			if fs.isDir(p) then
+				walk(p)
+			elseif string.match(name, "%.luau$") then
+				local src = fs.readFile(p)
+				assertEq(string.find(src, "KeyboardKeyCode = Enum.KeyCode.Unknown", 1, true), nil, p .. " keys no prompt to Unknown")
+				assertEq(string.find(src, "GamepadKeyCode = Enum.KeyCode.Unknown", 1, true), nil, p .. " keys no prompt's gamepad to Unknown")
+			end
+		end
+	end
+	walk("src")
+end)
+
+-- Live check 2026-12-18: a collected expedition item hid only its proxy part, so the owner model
+-- stayed drawn; a match restart set the proxy back to Transparency 0 around the owner model.
+runTest("0.7.4a expedition items: collecting hides the owner model, restart shows it without the placeholder", function()
+	local roblox = require("@lune/roblox")
+	local ProxyVisibility = require("../src/shared/Assets/ProxyVisibility")
+	local proxy = roblox.Instance.new("Part")
+	proxy.Transparency = 1 -- AttachToProxy hides the placeholder
+	local visual = roblox.Instance.new("Model")
+	visual.Name = "OwnerVisual"
+	visual.Parent = proxy
+	local body = roblox.Instance.new("Part")
+	body.Transparency = 0
+	body.Parent = visual
+	local glass = roblox.Instance.new("Part")
+	glass.Transparency = 0.4
+	glass.Parent = visual
+
+	ProxyVisibility.SetShown(proxy, false)
+	assertEq(proxy.Transparency, 1, "collected: proxy hidden")
+	assertEq(proxy.CanCollide, false, "collected: proxy does not collide")
+	assertEq(body.Transparency, 1, "collected: owner model hidden")
+	assertEq(glass.Transparency, 1, "collected: see-through part hidden")
+
+	ProxyVisibility.SetShown(proxy, true)
+	assertEq(proxy.Transparency, 1, "restart: placeholder stays hidden under the owner model")
+	assertEq(proxy.CanCollide, true, "restart: proxy collides again")
+	assertEq(body.Transparency, 0, "restart: owner model shown")
+	assertTrue(math.abs(glass.Transparency - 0.4) < 1e-6, "restart: see-through part keeps its own transparency")
+
+	-- a proxy with no owner model still shows its placeholder
+	local plain = roblox.Instance.new("Part")
+	ProxyVisibility.SetShown(plain, false)
+	assertEq(plain.Transparency, 1, "plain proxy hidden")
+	ProxyVisibility.SetShown(plain, true)
+	assertEq(plain.Transparency, 0, "plain proxy shown")
+
+	local server = fs.readFile("src/server/GameManager.server.luau")
+	local _, uses = string.gsub(server, "ProxyVisibility%.SetShown%(child, ", "")
+	assertEq(uses, 2, "site pickups are hidden and reset through ProxyVisibility")
+	assertEq(string.find(server, "child.Transparency = 0", 1, true), nil, "reset no longer forces the placeholder visible")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

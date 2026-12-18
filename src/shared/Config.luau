@@ -9,7 +9,7 @@
 
 local Config = {}
 
-Config.Version = "0.7.3.1"
+Config.Version = "0.7.4a"
 
 -- Inventory (0.7.1: Centralized Base Inventory in dedicated Storage Room; Backpack for Day 0 & Expeditions)
 Config.BackpackCapacity = 8
@@ -816,6 +816,39 @@ Config.World = {
 	ExpeditionOrigin = { X = 260, Y = 0, Z = 260 },
 	MaxPickupDistance = 16,
 	MaxInteractDistance = 18,
+	-- INC-2026-12-16-13: the engine's native keys for every game ProximityPrompt. Mouse buttons carry
+	-- KeyCode.Unknown, and a prompt whose GamepadKeyCode was Unknown fired on every left or right click
+	-- (seen live: changing only the keyboard key did not stop it; changing the gamepad key did). The game
+	-- never fires prompts natively (E/F and gamepad X/Y go through the Input Action System and
+	-- RequestWorldInteraction), so both native keys are keys the game never uses. Never set either to
+	-- "Unknown", or to a key the game binds (E, F, ButtonX, ButtonY, ...).
+	NativePromptKeyboardKey = "F15",
+	NativePromptGamepadKey = "ButtonL2",
+}
+
+-- 0.7.4a: the owner's original model library (A01-A06). Visual only: no item, loot, price or
+-- economy value lives here. Models are looked up by name in ReplicatedStorage.OwnerAssets; while a
+-- model is missing there, the existing placeholder stays visible, so gameplay never depends on it.
+Config.Assets = {
+	-- Studio 3D Importer with "Scale Unit: Meters" (owner's LEIA-ME): 1 stud = 0.28 m
+	StudsPerMeter = 1 / 0.28,
+	-- The FBX files are Y-up with their front on +Z; Roblox fronts are -Z (LookVector). Turn every
+	-- imported model this many degrees about Y so its front matches the placement. Calibrate once in
+	-- Studio against A05_01_Sofa (docs/ASSET_IMPORT.md); every model shares the same export setting.
+	ImportFrontYawDegrees = 180,
+	-- Hand-held props (food, drinks, tools) are drawn larger than real life so they read at the
+	-- game's character scale. Furniture, appliances and electronics stay at real size.
+	PropScale = 1.6,
+	-- Client-side shelf dressing in the supermarket (purely decorative, never collectible)
+	ShelfDecorEnabled = true,
+	-- Live check 2026-12-16: with two rows and 1400 the budget ran out after 99 of 430 volumes and the
+	-- rest kept their coloured boxes. At one row the live map plans 2730 models, 2791 with the Lv2
+	-- shelter shelves (personal pool); a test keeps the plan under this cap. 2700 placed ran at ~60 FPS.
+	MaxShelfDecorModels = 2900,
+	ShelfDecorGap = 0.06,
+	ShelfDecorMaxRows = 1,
+	-- Inventory slots show a ViewportFrame of the owner's model when it is available
+	InventoryPreviews = true,
 }
 
 return Config

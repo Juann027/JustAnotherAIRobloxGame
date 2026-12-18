@@ -497,8 +497,15 @@ return function(Kit, parent)
 	P.table(furn, at(-20, GY, 16.5), 5, 3, 1.6, C.WoodDark)
 	P.crt(furn, at(-20, GY + 2.4, 22.3, 0))
 	Kit.box(furn, "TVStand", V(-23, GY, 21.3), V(-17, GY + 2.4, 23.3), C.WoodDark, M.Wood)
+	-- 0.7.4a: owner electronics and lamp (empty spots until the models are imported)
+	Kit.ownerSpot(furn, "VHSPlayerSpot", at(-22.1, GY + 2.4, 22.3, 0), "prop_electronics_vhs_player")
+	Kit.ownerSpot(furn, "RadioSpot", at(-17.9, GY + 2.4, 22.3, 0), "prop_electronics_radio")
+	Kit.ownerSpot(furn, "WallClockSpot", at(-20, GY + 6.2, 2.45, 180), "prop_electronics_wall_clock")
+	Kit.ownerSpot(furn, "FloorLampSpot", at(-25.2, GY, 12.6, 180), "prop_furniture_floor_lamp")
 	P.chair(furn, at(-12, GY, 20, 220), C.FabricBlue)
-	Kit.box(furn, "Bookshelf", V(-31.4, GY, 14), V(-29.8, GY + 7, 20), C.WoodDark, M.Wood)
+	local bookshelf = Kit.model("Bookshelf", furn)
+	Kit.box(bookshelf, "Body", V(-31.4, GY, 14), V(-29.8, GY + 7, 20), C.WoodDark, M.Wood)
+	Kit.ownerPivot(bookshelf, "prop_furniture_bookshelf", at(-30.8, GY, 17, -90), 6)
 	P.boxStack(furn, at(-11, GY, 5), 2)
 	Kit.part(furn, "FamilyPhoto", V(2, 1.6, 0.1), CFrame.new(-26, GY + 6, 2.35), C.Wood, M.Wood, { CanCollide = false })
 	Kit.part(furn, "DrawnCalendar", V(1.6, 2.2, 0.08), CFrame.new(-14, GY + 5.5, 2.36), C.White, M.SmoothPlastic, { CanCollide = false })
@@ -515,7 +522,7 @@ return function(Kit, parent)
 			P.chair(dining.Lv1, at(cx, GY, cz, if cz < -11 then 180 else 0), C.WoodDark)
 		end
 	end
-	P.shelf(dining.Lv2, at(-30.5, GY, -12, -90), 6, 6, 1.6, 4, C.WoodLight, M.Wood)
+	P.shelf(dining.Lv2, at(-30.5, GY, -12, -90), 6, 6, 1.6, 4, C.WoodLight, M.Wood, "personal")
 	Kit.box(dining.Lv3, "ReinforcedShutterInside", V(-31.4, GY + 3, -16.5), V(-31.0, GY + 8, -11.5), C.MetalDark, M.DiamondPlate)
 	Kit.box(dining.Damaged, "SaggingCeiling", V(-26, GCEIL - 1.4, -10), V(-14, GCEIL - 0.9, -6), C.Ceiling, M.Plaster)
 
@@ -528,12 +535,15 @@ return function(Kit, parent)
 	P.chair(furn, at(14, GY, -0.6, 180))
 	P.chair(furn, at(14, GY, 4.8, 0), nil, true)
 	Kit.box(furn, "UpperCabinets", V(18.6, GY + 6, -23.5), V(21.5, GY + 8.5, -22.3), C.WoodLight, M.Wood)
+	Kit.ownerSpot(furn, "TelephoneSpot", at(20.6, GY + 3.25, -22.7, 180), "prop_electronics_telephone")
 
 	-- STORAGE ROOM (storage_room / base_storage, X[8,32] Z[10,24])
 	local storage = states("storage_room")
 	local STORAGE_SHELF_X = { 13, 26.5 }
+	-- 8.2 studs tall (owner decision 2026-12-16): each level clears 2.3 studs, room for the tallest
+	-- owner backpack (A04_09_TravelerPack, 2.12). The window between the two shelves is untouched.
 	for _, sx in ipairs(STORAGE_SHELF_X) do
-		P.shelf(storage.Lv1, at(sx, GY, 22.6, 0), 6, 7, 1.8, 4, C.Metal)
+		P.shelf(storage.Lv1, at(sx, GY, 22.6, 0), 6, 8.2, 1.8, 4, C.Metal, nil, "equipment")
 	end
 	P.shelf(storage.Lv1, at(30.6, GY, 14.5, 90), 6, 7, 1.8, 4, C.Metal)
 	P.crate(storage.Lv1, at(25, GY, 12.2), V(2.6, 2, 2.2))
@@ -593,7 +603,8 @@ return function(Kit, parent)
 
 	-- UPPER: main bedroom (bedroom, X[-32,-8] Z[-24,0])
 	P.bed(furn, at(-26, UY, -14, -90), 6, C.FabricBlue)
-	Kit.box(furn, "Wardrobe", V(-12, UY, -23.4), V(-8.4, UY + 8, -20), C.WoodDark, M.Wood)
+	local wardrobe = Kit.box(furn, "Wardrobe", V(-12, UY, -23.4), V(-8.4, UY + 8, -20), C.WoodDark, M.Wood)
+	Kit.ownerPivot(wardrobe, "prop_furniture_wardrobe", at(-10.2, UY, -21.7, 180))
 	Kit.box(furn, "Nightstand", V(-31.3, UY, -20), V(-29.3, UY + 2.2, -18), C.WoodDark, M.Wood)
 	P.boxStack(furn, at(-12, UY, -4), 2)
 	Kit.part(furn, "SleepingMat", V(3, 0.2, 7), CFrame.new(-18, UY + 0.1, -6), C.FabricRed, M.Fabric, { CanCollide = false })
@@ -604,7 +615,7 @@ return function(Kit, parent)
 	Kit.box(office.Lv1, "Desk", V(-30, UY, 8), V(-26, UY + 2.8, 16), C.WoodDark, M.Wood)
 	P.chair(office.Lv1, at(-24.8, UY, 12, 90), C.MetalDark)
 	Kit.part(office.Lv1, "MapOnWall", V(0.1, 3.5, 5), CFrame.new(-31.4, UY + 5.5, 12), C.White:Lerp(C.Cardboard, 0.4), M.SmoothPlastic, { CanCollide = false })
-	P.shelf(office.Lv2, at(-20, UY, 0.9, 180), 6, 7, 1.4, 4, C.WoodDark, M.Wood)
+	P.shelf(office.Lv2, at(-20, UY, 0.9, 180), 6, 7, 1.4, 4, C.WoodDark, M.Wood, "personal")
 	Kit.box(office.Lv3, "RadioDesk", V(-14, UY, 20), V(-9, UY + 2.8, 23), C.MetalDark, M.Metal)
 
 	-- UPPER: secondary bedroom (X[8,32] Z[-24,0]) & guest bedroom (X[8,32] Z[0,24])
@@ -655,9 +666,13 @@ return function(Kit, parent)
 	local fridge = Kit.part(interF, "Prop_Refrigerator", V(3.2, 6, 3), CFrame.new(20, GY + 3, -2.2), C.White, M.Metal, {
 		Attributes = { AssetKey = "prop_shelter_refrigerator", RoomId = "kitchen", RequiresElectricity = true, RefrigerationActive = false, Interactable = true },
 	})
-	_ = fridge
-	Kit.part(furn, "FridgeHandle", V(0.2, 2.4, 0.3), CFrame.new(18.3, GY + 3.6, -1.2), C.Metal, M.Metal, { CanCollide = false })
-	Kit.part(furn, "Prop_FoodCabinet", V(3.6, 4, 2.2), CFrame.new(12, GY + 2, 8.7), Kit.rgb(156, 126, 94), M.Wood, { Attributes = { AssetKey = "prop_shelter_food_cabinet" } })
+	Kit.ownerPivot(fridge, "prop_shelter_refrigerator", at(20, GY, -2.2, 180))
+	Kit.part(furn, "FridgeHandle", V(0.2, 2.4, 0.3), CFrame.new(18.3, GY + 3.6, -1.2), C.Metal, M.Metal, {
+		CanCollide = false,
+		Attributes = { OwnerReplacedBy = "prop_shelter_refrigerator" },
+	})
+	local foodCabinet = Kit.part(furn, "Prop_FoodCabinet", V(3.6, 4, 2.2), CFrame.new(12, GY + 2, 8.7), Kit.rgb(156, 126, 94), M.Wood, { Attributes = { AssetKey = "prop_shelter_food_cabinet" } })
+	Kit.ownerPivot(foodCabinet, "prop_shelter_food_cabinet", at(12, GY, 8.7, 0))
 	Kit.part(furn, "Prop_WaterContainer", V(2.6, 3.4, 2.6), CFrame.new(10.6, GY + 1.7, -6), Kit.rgb(76, 124, 166), M.Plastic, { Attributes = { AssetKey = "prop_shelter_water_container" } })
 	Kit.part(furn, "Prop_ToolRack", V(3.6, 3, 1.4), CFrame.new(-12, GY + 1.5, 22.8), Kit.rgb(142, 74, 72), M.Metal, { Attributes = { AssetKey = "prop_shelter_tool_storage" } })
 

@@ -22,6 +22,8 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Config = require(Shared:WaitForChild("Config"))
 local ItemCatalog = require(Shared:WaitForChild("ItemCatalog"))
 local LootTables = require(Shared:WaitForChild("LootTables"))
+-- 0.7.4a: draws the owner's imported models on the map and inside pickups (visual only)
+local OwnerAssetDresser = require(script.Parent:WaitForChild("OwnerAssetDresser"))
 
 local WorldBuilder = {}
 
@@ -108,8 +110,9 @@ local function createCustomPrompt(props: {
 	prompt.ActionText = props.ActionText
 	prompt.ObjectText = props.ObjectText
 	prompt.HoldDuration = 0 -- Immediate activation for ordinary interactions
-	prompt.KeyboardKeyCode = Enum.KeyCode.Unknown
-	prompt.GamepadKeyCode = Enum.KeyCode.Unknown
+	-- INC-13: never Unknown, which every mouse click matches; see Config.World.NativePrompt*Key
+	prompt.KeyboardKeyCode = (Enum.KeyCode :: any)[Config.World.NativePromptKeyboardKey]
+	prompt.GamepadKeyCode = (Enum.KeyCode :: any)[Config.World.NativePromptGamepadKey]
 	prompt.Exclusivity = Enum.ProximityPromptExclusivity.AlwaysShow
 	prompt.ClickablePrompt = false
 	prompt.MaxActivationDistance = props.MaxDistance or 11
@@ -288,6 +291,8 @@ function WorldBuilder.SpawnSupermarketPickups(pickupsFolder: Folder, _origin: Ve
 		if itemDef and slot:IsA("BasePart") then
 			local pickupId = string.format("supermarket_pickup_%02d", index)
 			local part = spawnPickupPart(pickupsFolder, pickupId, itemDef, slot.Position, true)
+			local yaw = slot:GetAttribute("FacingYaw")
+			OwnerAssetDresser.DressPickup(part, itemDef.Id, slot.Position, if typeof(yaw) == "number" then yaw else 0)
 			part:SetAttribute("PickupId", pickupId)
 			part:SetAttribute("ItemId", itemDef.Id)
 			part:SetAttribute("AssetKey", itemDef.AssetKey)
@@ -324,7 +329,9 @@ function WorldBuilder.SpawnDroppedItem(
 	if not itemDef then
 		return nil, nil
 	end
-	local part = spawnPickupPart(droppedFolder, dropId, itemDef, worldPosition - Vector3.new(0, itemDef.PlaceholderSize[2] / 2, 0), false)
+	local restPos = worldPosition - Vector3.new(0, itemDef.PlaceholderSize[2] / 2, 0)
+	local part = spawnPickupPart(droppedFolder, dropId, itemDef, restPos, false)
+	OwnerAssetDresser.DressPickup(part, itemDef.Id, restPos, 0)
 	part:SetAttribute("DropId", dropId)
 	part:SetAttribute("ItemId", itemDef.Id)
 	part:SetAttribute("AssetKey", itemDef.AssetKey)
@@ -912,6 +919,7 @@ local function buildExpeditionSuburb(root: Folder, origin: Vector3): (Folder, { 
 				Color = Color3.fromRGB(c[1], c[2], c[3]),
 				Parent = pickupsFolder,
 			})
+			OwnerAssetDresser.DressPickup(part, def.Id, part.Position - Vector3.new(0, sz[2] / 2, 0), 0)
 			part:SetAttribute("PickupId", pickupId)
 			part:SetAttribute("ItemId", def.Id)
 			part:SetAttribute("AssetKey", def.AssetKey)
@@ -947,6 +955,15 @@ end
 
 function WorldBuilder.BuildAll(): BuiltWorld
 	local map = ensureAuthoredMap()
+	-- 0.7.4a: owner models go on before room states move furniture into ServerStorage
+	local dressed = OwnerAssetDresser.Dress(map)
+	local missing = {}
+	for modelName in pairs(dressed.Missing) do
+		table.insert(missing, modelName)
+	end
+	table.sort(missing)
+	print(string.format("[OwnerAssets] %d map spots dressed; %d registered models not imported yet%s", dressed.Dressed, #missing,
+		if #missing > 0 then " (" .. table.concat(missing, ", ") .. ")" else ""))
 
 	-- dynamic state root (safe to rebuild; the authored map is never touched here)
 	local existing = workspace:FindFirstChild("VerticalSliceWorld")
