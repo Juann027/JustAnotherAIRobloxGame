@@ -54,6 +54,8 @@ function AssetFit.PlanShelf(opts: {
 	Gap: number?,
 	MaxRows: number?,
 	MaxItems: number?,
+	EmptyChance: number?, -- chance of a ransacked gap before each cluster (default 0.12)
+	EmptyWidth: number?, -- a gap is 1..EmptyWidth product widths (default 2)
 }): { Placement }
 	local gap = opts.Gap or 0.06
 	local maxRows = opts.MaxRows or 2
@@ -88,8 +90,8 @@ function AssetFit.PlanShelf(opts: {
 	while #out < maxItems do
 		local m = nextModel()
 		-- ransacked gap, never before the first facing: on a short shelf it would leave nothing at all
-		if rnd() < 0.12 and #out > 0 then
-			pos += m.W * (1 + math.floor(rnd() * 2))
+		if rnd() < (opts.EmptyChance or 0.12) and #out > 0 then
+			pos += m.W * (1 + math.floor(rnd() * (opts.EmptyWidth or 2)))
 		end
 		-- a cluster takes at most about a third of the run, so wide products (backpacks) leave room for others
 		local cluster = math.min(2 + math.floor(rnd() * 3), math.max(1, math.floor((opts.Length / 3 + gap) / (m.W + gap))))

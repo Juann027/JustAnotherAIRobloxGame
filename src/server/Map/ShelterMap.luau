@@ -776,5 +776,66 @@ return function(Kit, parent)
 		Kit.anchor(npcF, "NPC_" .. roomId, CFrame.new(p[1], p[2] + 2.5, p[3]), { RoomId = roomId })
 	end
 
+	-- 0.7.4c texture batch 2: the whole house, inside and out. Visual only. Interior walls are shared
+	-- by the rooms on both sides, so every room gets the same peeling paint (the living room keeps its
+	-- wallpaper lining); the basement walls read as painted block. Doors, gameplay windows and room
+	-- barriers keep their look: they are not in Architecture or Exterior.
+	if TX then
+		local function inArch(p)
+			return p:IsDescendantOf(arch)
+		end
+		local CEILINGS = { AtticSlab = true, UpperSlab = true, GarageCeiling = true, FallenCeilingBoard = true }
+		local LINO = { Floor_Kitchen = true, Floor_Nook = true, Floor_Pantry = true }
+		-- Each exterior wall is one part seen from both sides: it takes the interior paint, and a thin
+		-- skin just outside it (same openings, no collision, no query) carries the siding.
+		local skinOpts = { CanCollide = false, CanQuery = false, CastShadow = false, MaterialVariant = "OwnerSidingWeathered" }
+		local SKIN_T = 0.06
+		local white = Kit.rgb(255, 255, 255)
+		for _, w in ipairs({
+			{ "ExtFront", "X", 24, -32.5, 32.5, frontOpen }, { "ExtBack", "X", -24, -32.5, 32.5, backOpen },
+			{ "ExtWest", "Z", -32, -23.5, 23.5, westOpen }, { "ExtEast", "Z", 32, -23.5, 23.5, eastOpen },
+		}) do
+			local out = w[3] + (if w[3] > 0 then 1 else -1) * (EXT_T / 2 + SKIN_T / 2 + 0.005)
+			Kit.wall(arch, w[1] .. "_GroundSkin", w[2], out, w[4], w[5], GY + 0.1, UY - 0.2, SKIN_T, copyList(w[6]), white, M.WoodPlanks, skinOpts)
+			Kit.wall(arch, w[1] .. "_UpperSkin", w[2], out, w[4], w[5], UY + 0.3, UCEIL + 0.7, SKIN_T, copyList(w[6]), white, M.WoodPlanks, skinOpts)
+		end
+		local function extInner(n)
+			return string.sub(n, 1, 3) == "Ext" and (string.find(n, "_Ground_", 1, true) ~= nil or string.find(n, "_Upper_", 1, true) ~= nil)
+		end
+		local rules = {
+			{ variant = "OwnerWallPaintPeeling", material = M.Plaster, match = function(p, n) return p.Material == M.WoodPlanks and inArch(p) and extInner(n) end },
+			{ variant = "OwnerCeilingStained", material = M.Plaster, match = function(p, n) return p.Material == M.Plaster and CEILINGS[(string.gsub(n, "_%d+$", ""))] == true end },
+			{ variant = "OwnerCinderblockPainted", material = M.Brick, match = function(p, n) return p.Material == M.Plaster and inArch(p) and string.sub(n, 1, 8) == "Basement" end },
+			{ variant = "OwnerWallPaintPeeling", material = M.Plaster, match = function(p) return p.Material == M.Plaster and inArch(p) end },
+			{ variant = "OwnerLinoleumKitchen", material = M.CeramicTiles, match = function(p, n) return p.Material == M.CeramicTiles and LINO[(string.gsub(n, "_%d+$", ""))] == true end },
+			{ variant = "OwnerPlywood", material = M.WoodPlanks, match = function(p, n) return p.Material == M.WoodPlanks and (n == "BoardedWindow" or string.sub(n, -7) == "_Boards") end },
+			{ variant = "OwnerSidingWeathered", material = M.WoodPlanks, match = function(p, n)
+				if p.Material ~= M.WoodPlanks then
+					return false
+				end
+				if inArch(p) then
+					return string.sub(n, 1, 5) == "Gable" or string.sub(n, 1, 6) == "Garage"
+				end
+				return n == "Body" and p:IsDescendantOf(ext) -- the neighbours' houses
+			end },
+		}
+		for _, r in ipairs(Kit.sharedSurfaceRules()) do
+			table.insert(rules, r)
+		end
+		Kit.dressSurfaces(root, rules, { doorsF, windowsF, barriersF })
+
+		-- decals: card sizes are the full 1024 square, from the visible area measured in each image
+		local marks = Kit.model("ShelterDecals", furn)
+		-- missing person poster on the front wall, beside the door (outside, on the porch, over the siding skin)
+		Kit.decalCard(marks, "MissingPoster", V(3.6, GY + 5, 24 + EXT_T / 2 + 0.1), V(0, 0, 1), 1.95, 1.95, TX.Decals.MissingPoster)
+		-- someone sprayed the barricaded dining room shut (hall side, beside its doorway)
+		Kit.decalCard(marks, "SprayDoNotOpen", V(-8 + INT_T / 2 + 0.012, GY + 4.6, -14.6), V(1, 0, 0), 3.1, 3.1, TX.Decals.SprayDoNotOpen)
+		-- muddy prints from the front door down the hall, walking in
+		for i, z in ipairs({ 21.6, 18.4, 15.2, 12.0 }) do
+			local x = if i % 2 == 0 then 0.25 else -0.25
+			Kit.decalCard(marks, "FloorFootprints", V(x, GY + 0.012, z), V(0, 1, 0), 3.4, 3.4, TX.Decals.FloorFootprints, { up = V(0, 0, -1) })
+		end
+	end
+
 	return root
 end

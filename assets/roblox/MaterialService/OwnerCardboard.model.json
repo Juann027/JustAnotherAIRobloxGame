@@ -1,0 +1,8 @@
+{
+  "className": "MaterialVariant",
+  "properties": {
+    "BaseMaterial": "Cardboard",
+    "ColorMap": "rbxassetid://76013034835836",
+    "StudsPerTile": 3
+  }
+}

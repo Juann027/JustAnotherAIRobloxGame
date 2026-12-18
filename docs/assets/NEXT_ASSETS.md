@@ -94,6 +94,8 @@ Estantes que recebem os seus produtos (A08_11) têm prateleiras em alturas fixas
 `mat_fabric_sofa` não é necessária: o sofá já é o seu modelo.
 
 ## Faltam (prompts para o GPT)
+
+**Feito em 0.7.4c (2026-12-17):** as 12 + 10 abaixo foram geradas, importadas e aplicadas no mapa. Os prompts ficam para referência.
 Gere cada uma separada, em PNG 1024 × 1024. Cole o bloco de estilo antes de cada pedido.
 
 **Bloco de estilo (materiais):**
@@ -132,3 +134,30 @@ Mesma rotina do piloto:
 4. Eu coloco os IDs no código e confiro no Studio.
 
 Os modelos 3D seguem a rotina de A01–A06: você manda os FBX, eu importo no Studio com o seu OK e integro.
+
+---
+
+# O que falta depois do lote 2 (2026-12-17)
+
+Visto ao vivo depois do lote 2: as paredes, tetos, pisos especiais, telhados e o chão de fora já têm textura. O que ainda parece "bloco" é **forma**, não superfície: gôndolas, geladeiras, caixas registradoras, móveis do abrigo. Textura não resolve forma.
+
+## 1. Texturas que você já gerou e ainda não foram usadas (nada novo para gerar)
+Estão em `assets/source/textures/`. Eu processo (emendas, tamanhos) e você importa 11 arquivos pelo Asset Manager. Em ordem de impacto:
+1. **mat_metal_shelf**: gôndolas e estantes (o maior objeto liso que o jogador vê no mercado).
+2. **mat_tile_store**: piso do supermercado (a maior área do jogo).
+3. **mat_concrete_stained**: pisos do porão, da garagem, do depósito do mercado e a entrada de carro.
+4. **mat_carpet_old**: quartos e escritório.
+5. **decal_window_covered**: as duas vitrines quebradas do mercado.
+6. **decal_store_sign, decal_limit_sign, decal_note_handwritten, decal_tally_wall, decal_grime_corner, screen_static**: detalhes.
+
+## 2. Ganho sem enviar nada
+A madeira do piso e a madeira pintada do piloto podem ir para o corredor, a sala de jantar, o corredor de cima e os batentes das portas. São IDs que já existem.
+
+## 3. Modelos 3D: sim, agora é a hora
+Para o supermercado deixar de ser blocos, a ordem é: **A07_02 gôndola** (8 corredores), **A07_01 geladeira de porta de vidro** (24), **A07_04 caixa registradora** (6) e **A09_01 barricada de porta** (12, todo cômodo trancado mostra uma). Depois, A08 (móveis do abrigo) e A09_02 (entulho).
+
+## 4. Texturas novas: não preciso de nenhuma agora
+Só depois dos modelos, se faltar algo. Os mapas de relevo (normal e roughness) do lote 2 continuam opcionais. Se quiser relevo, vale a pena só em revestimento, blocos e telhado (6 imagens). O asfalto rachado e a terra com grama seca foram testados no mapa e recusados (2026-12-17): o chão de fora ficou com os materiais padrão. Se um dia quiser outro, peça com o padrão mais miúdo e menos manchado.
+
+## 5. Conserto pendente (de 0.7.4a)
+A lata de sopa (A01_03), o martelo (A03_02) e a corda (A03_10) têm uma textura que o Studio não carrega. Precisa reimportar esses três FBX (envio para a sua conta, com o seu OK).

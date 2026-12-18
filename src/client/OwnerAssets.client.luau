@@ -84,6 +84,9 @@ local function dressVolume(volume: BasePart): boolean
 	if budget <= 0 then
 		return true
 	end
+	local map = workspace:FindFirstChild("AuthoredMap")
+	local store = if map then map:FindFirstChild("Supermarket") else nil
+	local inStore = store ~= nil and volume:IsDescendantOf(store)
 	local plan = AssetFit.PlanShelf({
 		Length = length,
 		Depth = depth,
@@ -93,6 +96,8 @@ local function dressVolume(volume: BasePart): boolean
 		Gap = cfg.ShelfDecorGap,
 		MaxRows = cfg.ShelfDecorMaxRows,
 		MaxItems = budget,
+		EmptyChance = if inStore then cfg.SupermarketShelfEmptyChance else nil,
+		EmptyWidth = if inStore then cfg.SupermarketShelfEmptyWidth else nil,
 	})
 	if #plan == 0 then
 		return true

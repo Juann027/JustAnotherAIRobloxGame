@@ -1703,6 +1703,7 @@ runTest("0.7.4a shelf variety: same-named volumes differ and every fitting pool 
 	local duplicateSeeds = 0
 	local emptyWithFit = 0
 	local plannedTotal = 0
+	local storePlanned, storeFull = 0, 0
 	for _, v in map:GetDescendants() do
 		local pool = v:GetAttribute("DecorPool")
 		if typeof(pool) == "string" and v:IsA("BasePart") then
@@ -1727,7 +1728,17 @@ runTest("0.7.4a shelf variety: same-named volumes differ and every fitting pool 
 				duplicateSeeds += 1
 			end
 			seeds[seed] = true
-			local plan = AssetFit.PlanShelf({ Length = length, Depth = depth, Clearance = clearance, Models = models, Seed = seed, Gap = Config.Assets.ShelfDecorGap, MaxRows = Config.Assets.ShelfDecorMaxRows })
+			-- same as the client: the store shelves are ransacked harder (0.7.4c, Day 0)
+			local inStore = v:IsDescendantOf(map.Supermarket)
+			local base = { Length = length, Depth = depth, Clearance = clearance, Models = models, Seed = seed, Gap = Config.Assets.ShelfDecorGap, MaxRows = Config.Assets.ShelfDecorMaxRows }
+			local opts = table.clone(base)
+			if inStore then
+				opts.EmptyChance = Config.Assets.SupermarketShelfEmptyChance
+				opts.EmptyWidth = Config.Assets.SupermarketShelfEmptyWidth
+				storePlanned += #AssetFit.PlanShelf(opts)
+				storeFull += #AssetFit.PlanShelf(base)
+			end
+			local plan = AssetFit.PlanShelf(opts)
 			plannedTotal += #plan
 			local anyFit = false
 			for _, m in ipairs(models) do
@@ -1744,6 +1755,8 @@ runTest("0.7.4a shelf variety: same-named volumes differ and every fitting pool 
 			end
 		end
 	end
+	print(string.format("    store shelf decor: %d models ransacked (%d at the shelter density)", storePlanned, storeFull))
+	assertTrue(storePlanned < storeFull * 0.8, "the Day 0 store shelves are visibly emptier than the shelter density")
 	assertEq(duplicateSeeds, 0, "every decor volume gets its own seed")
 	assertEq(emptyWithFit, 0, "a volume that some model fits is never left empty")
 	assertTrue(plannedTotal <= Config.Assets.MaxShelfDecorModels, "shelf decor budget covers every volume (" .. plannedTotal .. " planned)")
@@ -1954,9 +1967,8 @@ runTest("0.7.4b texture pilot: variants match uploaded ids, living room uses the
 	local map = AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
 	local used, lining, decals = {}, 0, 0
 	for _, d in map:GetDescendants() do
-		if d:IsA("BasePart") and d.MaterialVariant ~= "" then
+		if d:IsA("BasePart") and d.MaterialVariant ~= "" and variants[d.MaterialVariant] ~= nil then -- batch 2 variants: own test
 			local spec = variants[d.MaterialVariant]
-			assertTrue(spec ~= nil, "variant exists: " .. d.MaterialVariant)
 			assertEq(d.Material.Name, spec[2], d:GetFullName() .. " material matches its variant")
 			used[d.MaterialVariant] = (used[d.MaterialVariant] or 0) + 1
 		end
@@ -1964,7 +1976,7 @@ runTest("0.7.4b texture pilot: variants match uploaded ids, living room uses the
 			lining += 1
 			assertTrue(not d.CanCollide and not d.CanQuery, "lining never collides or blocks focus: " .. d.Name)
 		end
-		if d.ClassName == "Decal" then
+		if d.ClassName == "Decal" and d.Parent and d.Parent.Parent and d.Parent.Parent.Name == "LivingRoomDecals" then
 			decals += 1
 			assertTrue(known[d.Texture] == true, "decal uses an uploaded id: " .. d:GetFullName())
 			local card = d.Parent :: any
@@ -1988,6 +2000,93 @@ runTest("0.7.4b texture pilot: variants match uploaded ids, living room uses the
 			assertEq(e.ModelName, "A06_01_CRTTelevision", "only the CRT needs a front correction so far")
 		end
 	end
+end)
+
+runTest("0.7.4c texture batch 2: variants match imported ids, 20 used (outdoor ground removed), gameplay geometry unchanged", function()
+	local roblox = require("@lune/roblox")
+	local serde = require("@lune/serde")
+	local TextureAssets = require("../src/shared/Assets/TextureAssets")
+	local MapKit = require("../src/server/Map/MapKit")
+	local ShelterMap = require("../src/server/Map/ShelterMap")
+	local SupermarketMap = require("../src/server/Map/SupermarketMap")
+	local AssembleMap = require("../src/server/Map/AssembleMap")
+	local variants = {
+		OwnerLinoleumKitchen = { "LinoleumKitchen", "CeramicTiles" },
+		OwnerWallPaintPeeling = { "WallPaintPeeling", "Plaster" },
+		OwnerCeilingStained = { "CeilingStained", "Plaster" },
+		OwnerSidingWeathered = { "SidingWeathered", "WoodPlanks" },
+		OwnerRoofShingles = { "RoofShingles", "RoofShingles" },
+		OwnerCinderblockPainted = { "CinderblockPainted", "Brick" },
+		OwnerCeilingTiles = { "CeilingTiles", "Plaster" },
+		OwnerMetalRusty = { "MetalRusty", "CorrodedMetal" },
+		OwnerPlywood = { "Plywood", "WoodPlanks" },
+		OwnerCardboard = { "Cardboard", "Cardboard" },
+	}
+	local project = fs.readFile("default.project.json")
+	for name, spec in pairs(variants) do
+		local data = serde.decode("json", fs.readFile("assets/roblox/MaterialService/" .. name .. ".model.json"))
+		assertEq(data.className, "MaterialVariant", name .. " class")
+		assertEq(data.properties.BaseMaterial, spec[2], name .. " base material")
+		assertEq(data.properties.ColorMap, TextureAssets.ColorOnly[spec[1]], name .. " colour map")
+		assertTrue(data.properties.StudsPerTile ~= nil and data.properties.StudsPerTile > 0, name .. " tile size")
+		assertTrue(string.find(project, "MaterialService/" .. name .. ".model.json", 1, true) ~= nil, name .. " is synced")
+	end
+	local function build(tx)
+		local Kit = MapKit({ Instance = roblox.Instance, Vector3 = roblox.Vector3, CFrame = roblox.CFrame, Color3 = roblox.Color3, Enum = roblox.Enum, UDim2 = roblox.UDim2, Font = roblox.Font, Textures = tx })
+		return AssembleMap(Kit, ShelterMap, SupermarketMap, Config.World)
+	end
+	local map = build(TextureAssets)
+	local used, images, cards = {}, {}, {}
+	local shelterGp = map.Shelter.Gameplay
+	local untouched = { shelterGp.Doors, shelterGp.Windows, shelterGp.Barriers }
+	for _, d in map:GetDescendants() do
+		if d:IsA("BasePart") and (d.Material.Name == "Asphalt" or d.Material.Name == "Grass") then
+			assertEq(d.MaterialVariant, "", "outdoor ground keeps the engine material (owner decision): " .. d:GetFullName())
+		end
+		if d:IsA("BasePart") and variants[d.MaterialVariant] then
+			assertEq(d.Material.Name, variants[d.MaterialVariant][2], d:GetFullName() .. " material matches its variant")
+			for _, f in ipairs(untouched) do
+				assertTrue(not d:IsDescendantOf(f), "doors, gameplay windows and barriers keep their look: " .. d:GetFullName())
+			end
+			used[d.MaterialVariant] = (used[d.MaterialVariant] or 0) + 1
+		end
+		if d.ClassName == "Decal" or d.ClassName == "SurfaceGui" and (d.Name == "Image" or d.Name == "ImageBack") then
+			images[if d.ClassName == "Decal" then d.Texture else (d :: any).Picture.Image] = true
+			local card = d.Parent :: any
+			assertTrue(card.Transparency == 1 and not card.CanCollide and not card.CanQuery, "decal card is inert: " .. card:GetFullName())
+			if d.Name == "Image" then
+				cards[card.Name] = (cards[card.Name] or 0) + 1
+			end
+		end
+	end
+	for name in pairs(variants) do
+		assertTrue((used[name] or 0) > 0, name .. " is used on the map")
+	end
+	for key, id in pairs(TextureAssets.Decals) do
+		if key ~= "TapeX" then -- rejected by the owner (0.7.4b)
+			assertTrue(images[id] == true, "decal " .. key .. " is on the map")
+		end
+	end
+	local expected = { AisleSign = 4, PharmacySign = 1, PriceStrip = 48, MissingPoster = 1, HandprintsGlass = 3, SprayDoNotOpen = 1, FloorFootprints = 4 }
+	for name, n in pairs(expected) do
+		assertEq(cards[name], n, name .. " cards")
+	end
+	-- the textures change looks only: what collides and what a focus ray can hit is the same as
+	-- without textures (the old text signs, which a ray could hit, are the only ones gone)
+	local function geometry(m, flag)
+		local list = {}
+		for _, p in m:GetDescendants() do
+			if p:IsA("BasePart") and p[flag] and p.Name ~= "AisleSign" and p.Name ~= "PharmacySign" and p.Name ~= "SignWire" then
+				local c, s = p.CFrame.Position, p.Size
+				table.insert(list, string.format("%.2f,%.2f,%.2f|%.2f,%.2f,%.2f", c.X, c.Y, c.Z, s.X, s.Y, s.Z))
+			end
+		end
+		table.sort(list)
+		return table.concat(list, ";")
+	end
+	local plain = build(nil)
+	assertTrue(geometry(map, "CanCollide") == geometry(plain, "CanCollide"), "collision unchanged by textures")
+	assertTrue(geometry(map, "CanQuery") == geometry(plain, "CanQuery"), "focus-ray geometry unchanged by textures")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))

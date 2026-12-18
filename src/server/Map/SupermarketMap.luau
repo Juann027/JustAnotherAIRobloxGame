@@ -35,6 +35,7 @@ return function(Kit, parent)
 	local spawnF = Kit.folder("Spawns", gp)
 	local lootF = Kit.folder("LootSlots", gp)
 
+	local TX = R.Textures -- 0.7.4c: owner texture ids; nil keeps the 0.7.4b look
 	local seed = 101
 	local function rnd()
 		seed = (seed * 1103515245 + 12345) % 2147483648
@@ -272,9 +273,21 @@ return function(Kit, parent)
 		{ -46, "1  CANNED GOODS" }, { -34, "2  SOUP & DRY GOODS" }, { -22, "3  SNACKS & COFFEE" },
 		{ 22, "4  BEVERAGES" }, { 34, "5  WATER & JUICE" }, { 46, "6  HOUSEHOLD & SPORTS" },
 	}
+	-- 0.7.4c: the owner's sign images, each over the aisle with the same goods (the image numbers are
+	-- the store's own and do not follow the aisle order). Soup and water lost their signs: only the
+	-- wire is left. Two-sided: readable from the entrance and from inside the aisle. The chains are in
+	-- the image, so the card hangs from the ceiling by itself. They hang above the emergency lights, so
+	-- they are partly self-lit to stay readable (seen live: as plain decals they were near black).
+	local SIGN_IMAGE = { [-46] = "AisleSign3", [-22] = "AisleSign2", [22] = "AisleSign1", [46] = "AisleSign4" }
 	for _, a in ipairs(AISLES) do
-		Kit.sign(fix, "AisleSign", V(9, 2.2, 0.25), CFrame.new(a[1], 12.5, GZ1 + 1) * CFrame.Angles(0, rad(180), 0), a[2], rgb(40, 66, 84), rgb(230, 226, 210), { ppu = 30 })
-		Kit.box(fix, "SignWire", V(a[1] - 0.05, 13.6, GZ1 + 0.95), V(a[1] + 0.05, CEIL, GZ1 + 1.05), C.MetalDark, M.Metal, { CanCollide = false })
+		if not TX then
+			Kit.sign(fix, "AisleSign", V(9, 2.2, 0.25), CFrame.new(a[1], 12.5, GZ1 + 1) * CFrame.Angles(0, rad(180), 0), a[2], rgb(40, 66, 84), rgb(230, 226, 210), { ppu = 30 })
+			Kit.box(fix, "SignWire", V(a[1] - 0.05, 13.6, GZ1 + 0.95), V(a[1] + 0.05, CEIL, GZ1 + 1.05), C.MetalDark, M.Metal, { CanCollide = false })
+		elseif SIGN_IMAGE[a[1]] then
+			Kit.decalCard(fix, "AisleSign", V(a[1], 13.2, GZ1 + 1), V(0, 0, 1), 8.3, 8.3, TX.Decals[SIGN_IMAGE[a[1]]], { twoSided = true, lightInfluence = 0.55 })
+		else
+			Kit.box(fix, "SignWire", V(a[1] - 0.05, 13.6, GZ1 + 0.95), V(a[1] + 0.05, CEIL, GZ1 + 1.05), C.MetalDark, M.Metal, { CanCollide = false })
+		end
 	end
 	-- spilled product piles in aisles
 	for i, p in ipairs({ { -46, -10 }, { -22, -30 }, { 34, -2 }, { 46, -20 }, { -34, 14 } }) do
@@ -293,15 +306,17 @@ return function(Kit, parent)
 	------------------------------------------------------------------------------------------
 	-- WEST: produce & bakery
 	------------------------------------------------------------------------------------------
+	-- 0.7.4c: Day 0 is the first day of the collapse, so the produce is still fresh (was rotten)
+	local PRODUCE = { rgb(104, 136, 64), rgb(160, 70, 52), rgb(196, 150, 60), rgb(86, 120, 56), rgb(150, 96, 48), rgb(120, 140, 70) }
 	for row = 0, 2 do
 		for col = 0, 1 do
 			local cx, cz = -86 + col * 13, 36 - row * 15
 			local t = Kit.model("ProduceTable", fix)
 			Kit.box(t, "Bin", V(cx - 4, FY, cz - 5), V(cx + 4, 3.0, cz + 5), C.WoodLight, M.WoodPlanks)
 			if not lootNear(cx, cz, 5, 6) then
-				Kit.part(t, "RottenProduce", V(7, 0.5, 9), CFrame.new(cx, 3.2, cz), rgb(96, 92, 58), M.Fabric, { CanCollide = false })
+				Kit.part(t, "Produce", V(7, 0.5, 9), CFrame.new(cx, 3.2, cz), PRODUCE[(row * 2 + col) % #PRODUCE + 1], M.Fabric, { CanCollide = false })
 			else
-				Kit.part(t, "RottenProduce", V(3, 0.4, 9), CFrame.new(cx + 2, 3.2, cz), rgb(96, 92, 58), M.Fabric, { CanCollide = false })
+				Kit.part(t, "Produce", V(3, 0.4, 9), CFrame.new(cx + 2, 3.2, cz), PRODUCE[(row * 2 + col) % #PRODUCE + 1], M.Fabric, { CanCollide = false })
 			end
 		end
 	end
@@ -320,7 +335,12 @@ return function(Kit, parent)
 	for i = 0, 2 do
 		P.shelf(fix, CFrame.new(68 + i * 8, FY, 43.5), 7.5, 8, 1.8, 5, C.White:Lerp(C.Metal, 0.3), nil, "pharmacy")
 	end
-	Kit.sign(fix, "PharmacySign", V(12, 2.2, 0.3), CFrame.new(74, 12.5, 22.6) * CFrame.Angles(0, rad(180), 0), "PHARMACY", rgb(52, 92, 84), rgb(230, 226, 210), { ppu = 24 })
+	if TX then
+		-- 0.7.4c: the owner's "AISLE 5 · PHARMACY" sign, in front of the half-closed shutter
+		Kit.decalCard(fix, "PharmacySign", V(74, 14, 23.5), V(0, 0, 1), 8.3, 8.3, TX.Decals.AisleSign5, { twoSided = true, lightInfluence = 0.55 })
+	else
+		Kit.sign(fix, "PharmacySign", V(12, 2.2, 0.3), CFrame.new(74, 12.5, 22.6) * CFrame.Angles(0, rad(180), 0), "PHARMACY", rgb(52, 92, 84), rgb(230, 226, 210), { ppu = 24 })
+	end
 	Kit.part(fix, "PharmacyShutterHalf", V(20, 4, 0.2), CFrame.new(74, 10, 23.2), C.Metal, M.CorrodedMetal)
 	-- hardware
 	for i = 0, 4 do
@@ -410,6 +430,39 @@ return function(Kit, parent)
 			})
 		end
 	end
+	-- 0.7.4c: the ceiling grid lights the floor between the aisles, not the shelves. Tubes hung low over
+	-- the middle of each aisle spread down to both shelf faces, where the products and the loot are, and
+	-- leave the ceiling dark (seen live: a PointLight lit the whole ceiling and lost the mood). One in
+	-- four is dead, a different one in each aisle, so the aisles stay uneven. The stockroom (7 of the 24
+	-- items) gets bare warm work bulbs over the loot piles only; its corners stay dark.
+	for ai, ax in ipairs({ -46, -34, -22, 22, 34, 46 }) do
+		for zi, z in ipairs({ -32, -17, -2, 13 }) do
+			local on = zi ~= ((ai * 3) % 4) + 1
+			Kit.light(lights, "AisleTube", V(ax, 12.5, z), {
+				kind = "Tube",
+				spread = 150,
+				on = on,
+				group = "Supermarket",
+				brightness = 1,
+				range = 14,
+				color = rgb(214, 232, 226),
+				shadows = zi == 2,
+			})
+			Kit.box(fix, "AisleTubeWire", V(ax - 0.05, 12.65, z - 0.05), V(ax + 0.05, CEIL, z + 0.05), C.MetalDark, M.Metal, { CanCollide = false, CanQuery = false, CastShadow = false })
+		end
+	end
+	for _, b in ipairs({ { -67, -69 }, { 64, -69 }, { 36, -66 }, { -40, -76 } }) do
+		Kit.light(lights, "WorkBulb", V(b[1], 10, b[2]), {
+			kind = "Lamp",
+			size = V(0.45, 0.6, 0.45),
+			group = "Supermarket",
+			brightness = 1.1,
+			range = 16,
+			color = rgb(255, 196, 128),
+			shadows = true,
+		})
+		Kit.box(fix, "WorkBulbCord", V(b[1] - 0.04, 10.6, b[2] - 0.04), V(b[1] + 0.04, CEIL, b[2] + 0.04), C.MetalDark, M.Rubber, { CanCollide = false, CanQuery = false, CastShadow = false })
+	end
 	for _, ex in ipairs({ { -30, BACK_WALL_Z + 0.7 }, { 30, BACK_WALL_Z + 0.7 }, { 0, Z1 - 1 } }) do
 		local s = Kit.sign(fix, "ExitSign", V(3, 1, 0.3), CFrame.new(ex[1], FY + 12.2, ex[2]) * CFrame.Angles(0, rad(if ex[2] > 0 then 0 else 180), 0), "EXIT", rgb(40, 16, 14), rgb(255, 90, 70), { ppu = 30 })
 		local pl = R.Instance.new("PointLight")
@@ -441,7 +494,8 @@ return function(Kit, parent)
 		Kit.box(ext, "LampHead", V(lx - 2, 24, 127.4), V(lx + 2, 24.8, 129.4), C.MetalDark, M.Metal)
 	end
 	Kit.sign(ext, "StoreSign", V(44, 6, 0.6), CFrame.new(0, WALL_TOP - 3.5, Z1 + 1.2) * CFrame.Angles(0, rad(180), 0), "FAIRVIEW MARKET", rgb(150, 54, 46), rgb(236, 226, 200), { ppu = 12, font = Enum.Font.SourceSansBold })
-	Kit.sign(ext, "PaintedWarning", V(16, 3, 0.1), CFrame.new(-40, 15, Z1 + 0.8) * CFrame.Angles(0, rad(180), 0), "CLOSED - NO WATER", outer, rgb(40, 40, 40), { ppu = 14, font = Enum.Font.Arcade })
+	-- 0.7.4c Day 0: the store is open and the card machines are down (was "CLOSED - NO WATER")
+	Kit.sign(ext, "PaintedWarning", V(16, 3, 0.1), CFrame.new(-40, 15, Z1 + 0.8) * CFrame.Angles(0, rad(180), 0), "CASH ONLY", outer, rgb(40, 40, 40), { ppu = 14, font = Enum.Font.Arcade })
 
 	------------------------------------------------------------------------------------------
 	-- SPAWNS (inside the entrance, facing the aisles)
@@ -459,6 +513,43 @@ return function(Kit, parent)
 	spawnLoc.CanQuery = false
 	spawnLoc.Duration = 0
 	spawnLoc.Parent = gp
+
+	------------------------------------------------------------------------------------------
+	-- 0.7.4c TEXTURE BATCH 2 (visual only): painted block walls, drop ceiling tiles, and the shared
+	-- asphalt, rust and cardboard; decal cards. Placed without rnd() so the rest of the layout keeps
+	-- its seed.
+	------------------------------------------------------------------------------------------
+	if TX then
+		local rules = {
+			{ variant = "OwnerCinderblockPainted", material = M.Brick, match = function(p, n)
+				return p:IsDescendantOf(arch) and (p.Material == M.Brick or (p.Material == M.Concrete and string.sub(n, 1, 13) == "StockroomWall"))
+			end },
+			{ variant = "OwnerCeilingTiles", material = M.Plaster, match = function(p, n) return string.sub(n, 1, 11) == "DropCeiling" or n == "DanglingTile" end },
+		}
+		for _, r in ipairs(Kit.sharedSurfaceRules()) do
+			table.insert(rules, r)
+		end
+		Kit.dressSurfaces(root, rules)
+
+		local marks = Kit.model("StoreDecals", fix)
+		-- a price strip on every gondola shelf edge, at a different spot on each
+		for gi, gx in ipairs(GONDOLA_X) do
+			for li, sy in ipairs(SHELF_Y) do
+				for _, side in ipairs({ -1, 1 }) do
+					local slot = (gi * 3 + li * 5 + (side + 1)) % 7
+					local z = GZ0 + 4 + slot * ((GZ1 - GZ0 - 8) / 6)
+					Kit.decalCard(marks, "PriceStrip", V(gx + side * 2.012, sy, z), V(side, 0, 0), 3.1, 3.1, TX.Decals.PriceStrip)
+				end
+			end
+		end
+		-- Day 0 logic (owner, 2026-12-17): the store is seen on the first day of the collapse, so nothing
+		-- here tells of a later time. The missing posters and the DO NOT OPEN spray were removed; the
+		-- handprints (panic at the glass) stay.
+		-- handprints on the inside of three storefront panes
+		for _, p in ipairs({ { -30, 5.2 }, { 34, 5.8 }, { 54, 4.6 } }) do
+			Kit.decalCard(marks, "HandprintsGlass", V(p[1], p[2], Z1 - 0.112), V(0, 0, -1), 2.6, 2.6, TX.Decals.HandprintsGlass)
+		end
+	end
 
 	return root
 end

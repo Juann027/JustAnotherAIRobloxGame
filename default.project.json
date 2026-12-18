@@ -45,6 +45,36 @@
       },
       "OwnerWoodPainted": {
         "$path": "assets/roblox/MaterialService/OwnerWoodPainted.model.json"
+      },
+      "OwnerCardboard": {
+        "$path": "assets/roblox/MaterialService/OwnerCardboard.model.json"
+      },
+      "OwnerCeilingStained": {
+        "$path": "assets/roblox/MaterialService/OwnerCeilingStained.model.json"
+      },
+      "OwnerCeilingTiles": {
+        "$path": "assets/roblox/MaterialService/OwnerCeilingTiles.model.json"
+      },
+      "OwnerCinderblockPainted": {
+        "$path": "assets/roblox/MaterialService/OwnerCinderblockPainted.model.json"
+      },
+      "OwnerLinoleumKitchen": {
+        "$path": "assets/roblox/MaterialService/OwnerLinoleumKitchen.model.json"
+      },
+      "OwnerMetalRusty": {
+        "$path": "assets/roblox/MaterialService/OwnerMetalRusty.model.json"
+      },
+      "OwnerPlywood": {
+        "$path": "assets/roblox/MaterialService/OwnerPlywood.model.json"
+      },
+      "OwnerRoofShingles": {
+        "$path": "assets/roblox/MaterialService/OwnerRoofShingles.model.json"
+      },
+      "OwnerSidingWeathered": {
+        "$path": "assets/roblox/MaterialService/OwnerSidingWeathered.model.json"
+      },
+      "OwnerWallPaintPeeling": {
+        "$path": "assets/roblox/MaterialService/OwnerWallPaintPeeling.model.json"
       }
     },
     "Lighting": {

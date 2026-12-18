@@ -30,20 +30,20 @@ local TextureAssets = {
 	-- Batch 2 (2026-12-17): the owner imported the generated originals (one colour image per material,
 	-- no normal or roughness map yet) through the Asset Manager. Ids copied from the owner's Asset Manager
 	-- list; files in assets/textures/batch2/ (normal/rough maps there are processed but not imported).
-	-- Not applied to the map yet.
+	-- Applied in 0.7.4c: MaterialVariants assets/roblox/MaterialService/Owner<Key>.model.json, decal cards in the map modules.
 	ColorOnly = {
 		LinoleumKitchen = "rbxassetid://112576181048980",
 		WallPaintPeeling = "rbxassetid://139333887400424",
 		CeilingStained = "rbxassetid://129970699953182",
 		SidingWeathered = "rbxassetid://110620606091962",
 		RoofShingles = "rbxassetid://74725145350089",
-		AsphaltCracked = "rbxassetid://124471256475750",
+		AsphaltCracked = "rbxassetid://124471256475750", -- unused: rejected by the owner on the map (2026-12-17)
 		CinderblockPainted = "rbxassetid://89222003298728",
 		CeilingTiles = "rbxassetid://125561341991634",
 		MetalRusty = "rbxassetid://131079839135218",
 		Plywood = "rbxassetid://135537293427468",
 		Cardboard = "rbxassetid://76013034835836",
-		DirtDeadGrass = "rbxassetid://112823666958082",
+		DirtDeadGrass = "rbxassetid://112823666958082", -- unused: rejected by the owner on the map (2026-12-17)
 	},
 	Decals = {
 		NoticeEmergency = "rbxassetid://79150163456522",

@@ -1,6 +1,43 @@
 # Status and handoff
 
-## Current milestone — 0.7.4b Texture pilot (living room)
+## Current milestone — 0.7.4c Texture batch 2 (whole map)
+
+Branch `phase/0.7.4c-texture-batch2`, stacked on PR #13 (`phase/0.7.4b-texture-pilot`). Visual only, owner-approved: no economy change, no new mechanic, no upload, no merge, no publish. The owner imported the 22 batch 2 images (Asset Manager); their ids were checked in Studio (`MarketplaceService:GetProductInfo`: each id is an Image on the owner's account, named exactly like its file).
+
+**Done.**
+- 10 colour-only `MaterialVariant`s (`assets/roblox/MaterialService/Owner*.model.json`, synced by Rojo), applied by name and material with `Kit.dressSurfaces` at the end of each map module:
+  - Shelter: linoleum (kitchen, nook, pantry floors), peeling paint (all interior walls and the inner face of the exterior walls; the living room keeps its wallpaper), stained ceiling (slab undersides, garage, fallen board), painted block (basement walls), weathered siding (a thin outer skin on the four exterior walls, plus gables, garage and the neighbours), plywood (boarded windows), roof shingles.
+  - Supermarket: painted block (all walls, inside and out, and the stockroom wall), drop-ceiling tiles.
+  - Both: rusty metal (every CorrodedMetal part), cardboard (every box).
+  - Removed by owner decision (2026-12-17, after seeing it): cracked asphalt (parking lot, street) and the dead-grass yard. The outdoor ground keeps the engine materials; the two ids stay registered, unused.
+  - Doors, gameplay windows and room barriers are skipped.
+- 66 decal cards (inert): aisle signs over the aisles with the same goods (canned 3, snacks 2, beverages 1, household 4; the soup and water aisles keep only a bare wire) and the AISLE 5 · PHARMACY sign at the pharmacy, two-sided and partly self-lit (`lightInfluence` 0.55, as plain decals they were near black); 48 price strips on the gondola shelf edges; missing posters (two inside the store entrance, one on the shelter porch); handprints on three storefront panes; DO NOT OPEN on the jammed entrance door (inside) and beside the barricaded dining room; muddy footprints from the front door down the hall.
+- Supermarket shelf lighting (owner request: horror, but lit where the player searches). Seen live: the ceiling grid of tubes lit the floor between the aisles while the shelf faces stayed dark, and the stockroom (7 of the 24 items) was near black. Added 24 tubes hung low over the middle of the six aisles (one in four dead, 18 lit), each a SpotLight pointing down at 150° that reaches both shelf faces and leaves the ceiling dark (a PointLight was tried first: it lit the whole ceiling and lost the mood), and 4 small warm work bulbs with shadows over the stockroom loot piles only. Corners, back walls and the rest of the stockroom stay dark. Captures `light_1_before_*`, `light_2_pointlight_rejected_*`, `light_3_final_*`. Same session, new lights on/off: 60 FPS in the aisle, entrance and stockroom views, worst frame 18.5–19.5 ms both ways (Studio caps at 60).
+- The tubes carry a `Flicker` attribute since 0.7.2, but no script animates it: nothing flickers today.
+- Exterior walls were one part seen from both sides, so the siding showed inside the kitchen and hall (seen live). Fixed with the outer skin (no collision, no query) and paint on the wall itself.
+
+**Evidence — live in Studio** (`build/texture_batch2.rbxl`, Play, client view; captures in `docs/screenshots/0.7.4c/`): every material and decal above was seen on screen. Linoleum, stained ceiling, painted block, siding, roof, ceiling tiles, price strip, posters, handprints, footprints, sign (after the light fix), spray (after two moves: the loading dock shutter was hidden by the pallet rack, the stockroom doorway by the EXIT sign and darkness). Frame rate, same session and camera, textures on/off (400 parts with a variant, 70 images): 60 FPS in all four views (store entrance, aisle, shelter front, hall), worst frame 18–19 ms both ways. Studio caps at 60, so this shows no visible drop, not the real cost.
+
+**Evidence — automated.** Lune 52/52 (new test: variant files match `TextureAssets.ColorOnly`, all 10 variants and every decal id (except the rejected tape) used, doors/windows/barriers untouched, the outdoor ground has no variant, and collision and focus-ray geometry identical to the map built without textures); `luau.compile` 41 files, 0 failures; `tools/build_map.luau` (3271 parts); `rojo build` ok.
+
+**Not verified.** Multi-client; the real frame-rate cost (Studio caps at 60); handprints from outside the store (a card behind semi-transparent glass is not drawn); the stockroom (too dark to judge without a light).
+
+**Map file at commit (2026-12-18).** The uncommitted `map/AuthoredMap.rbxm` was older than the map modules: it still had the two missing posters and the DO NOT OPEN spray inside the store and the grey `RottenProduce`. The modules and the decal test no longer place those (store: no poster, no spray; produce tables are coloured `Produce`). The committed `.rbxm` is regenerated from the modules (`tools/build_map.luau`, 3324 parts, 77 lights, same bytes on a second run). The poster and spray lines above describe the earlier live pass.
+
+**Found, not fixed (pre-existing, 0.7.4a).** Three owner models have a texture Studio cannot load ("No asset content representation found"): `A01_03_CannedSoup`, `A03_02_Hammer`, `A03_10_Rope`. Fixing needs a re-import of those three (an upload to the owner's account).
+
+**Next step.** See "What is missing" in [NEXT_ASSETS](assets/NEXT_ASSETS.md#o-que-falta-depois-do-lote-2-2026-12-17).
+
+### Handoff (how this work is run)
+- PRs: #12 (`phase/0.7.4a-asset-infrastructure`, draft), #13 (`phase/0.7.4b-texture-pilot`, draft, stacked on #12); 0.7.4c has no PR yet. Never merge, never touch `main`, never publish; owner approval first.
+- Tools (Rokit has no manifest here; call them by path): Rojo 7.7.1 `~/.rokit/tool-storage/rojo-rbx/rojo/7.7.1/rojo.exe`, Lune 0.11.2 `~/.rokit/tool-storage/lune-org/lune/0.11.2/lune.exe`, Blender 5.2 `C:/Program Files/Blender Foundation/Blender 5.2/blender.exe` (headless, numpy).
+- Checks: `lune run tests/run_tests.luau` (52 pass), `lune run tools/compile_all.luau .`, `lune run tools/build_map.luau` (regenerates `map/AuthoredMap.rbxm` after any map module change), `rojo build default.project.json -o build/<name>.rbxl`.
+- Live check without the Rojo plugin: build the place, then in Studio (MCP) `save_place` → `close_place` → rebuild (saving overwrites the file) → `list_roblox_studios` (the id changes) → `open_place` → `start_stop_play`. Wait ~12 s before captures: images (the CRT screen) appear a few seconds after load.
+- Living room camera: world = local + 260 in Z. Wide view from (-10, 8, 264) toward (-26, 4.5, 280); TV/window from (-20, 7, 276) toward (-20, 7.5, 284).
+- Images: only the Asset Manager importer gives ids that render; `ContentProvider:PreloadAsync` reports Failure even for good images, so judge on screen.
+- Live place for this batch: `build/texture_batch2.rbxl`. Store camera: aisle 2 sign from (-22, 9, 34) toward (-22, 12.5, 21); entrance spray from (0, 6, 70) toward (-5, 6, 84). Shelter hall from (0, 7, 283) toward (0, 1.5, 268).
+
+## Previous milestone — 0.7.4b Texture pilot (living room)
 
 Branch `phase/0.7.4b-texture-pilot`, stacked on PR #12 (`phase/0.7.4a-asset-infrastructure`, `c75c2dd`). Visual only, owner-approved pilot: no economy change, no new mechanic, no merge, no publish. Textures were generated by the owner outside the repository; the models were not changed.
 
@@ -26,13 +63,6 @@ Branch `phase/0.7.4b-texture-pilot`, stacked on PR #12 (`phase/0.7.4a-asset-infr
 2. When the owner sends new textures (prompts in NEXT_ASSETS), same path.
 3. When the owner sends A07+ FBX: same path as A01–A06 (ASSET_IMPORT.md), owner OK before the first Studio import.
 
-### Handoff (how this work is run)
-- PRs: #12 (`phase/0.7.4a-asset-infrastructure`, draft) and #13 (`phase/0.7.4b-texture-pilot`, draft, stacked on #12). Never merge, never touch `main`, never publish; owner approval first.
-- Tools (Rokit has no manifest here; call them by path): Rojo 7.7.1 `~/.rokit/tool-storage/rojo-rbx/rojo/7.7.1/rojo.exe`, Lune 0.11.2 `~/.rokit/tool-storage/lune-org/lune/0.11.2/lune.exe`, Blender 5.2 `C:/Program Files/Blender Foundation/Blender 5.2/blender.exe` (headless, numpy).
-- Checks: `lune run tests/run_tests.luau` (51 pass), `lune run tools/compile_all.luau .`, `lune run tools/build_map.luau` (regenerates `map/AuthoredMap.rbxm` after any map module change), `rojo build default.project.json -o build/<name>.rbxl`.
-- Live check without the Rojo plugin: build the place, then in Studio (MCP) `save_place` → `close_place` → rebuild (saving overwrites the file) → `list_roblox_studios` (the id changes) → `open_place` → `start_stop_play`. Wait ~12 s before captures: images (the CRT screen) appear a few seconds after load.
-- Living room camera: world = local + 260 in Z. Wide view from (-10, 8, 264) toward (-26, 4.5, 280); TV/window from (-20, 7, 276) toward (-20, 7.5, 284).
-- Images: only the Asset Manager importer gives ids that render; `ContentProvider:PreloadAsync` reports Failure even for good images, so judge on screen.
 
 ## Previous milestone — 0.7.4a Owner Asset Infrastructure
 

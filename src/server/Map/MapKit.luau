@@ -129,20 +129,89 @@ return function(R)
 
 	-- 0.7.4b: an image stuck on a surface. A thin invisible card carries the Decal on its Front face,
 	-- which points along `normal`. Never collides, never blocks a focus raycast.
-	function Kit.decalCard(parent, name, center: Vector3, normal: Vector3, width, height, image: string)
-		local up = if math.abs(normal.Y) > 0.9 then Vector3.new(0, 0, 1) else Vector3.new(0, 1, 0)
+	-- 0.7.4c opts: up = the direction the top of the image points to; twoSided = also on the Back face
+	-- (a decal on the Back face reads the right way round from behind); lightInfluence = draw it on a
+	-- SurfaceGui that is partly self-lit (0 = full glow, 1 = lit like a decal).
+	function Kit.decalCard(parent, name, center: Vector3, normal: Vector3, width, height, image: string, opts)
+		opts = opts or {}
+		local up = opts.up or (if math.abs(normal.Y) > 0.9 then Vector3.new(0, 0, 1) else Vector3.new(0, 1, 0))
 		local card = Kit.part(parent, name, Vector3.new(width, height, 0.02), CFrame.lookAt(center, center + normal, up), C.White, M.SmoothPlastic, {
 			Transparency = 1,
 			CanCollide = false,
 			CanQuery = false,
 			CastShadow = false,
 		})
-		local decal = Instance.new("Decal")
-		decal.Name = "Image"
-		decal.Texture = image
-		decal.Face = Enum.NormalId.Front
-		decal.Parent = card
+		local faces = { { "Image", Enum.NormalId.Front } }
+		if opts.twoSided then
+			table.insert(faces, { "ImageBack", Enum.NormalId.Back })
+		end
+		for _, f in ipairs(faces) do
+			if opts.lightInfluence then
+				-- partly self-lit (signs hung above the emergency lights): an image on a SurfaceGui
+				local sg = Instance.new("SurfaceGui")
+				sg.Name = f[1]
+				sg.Face = f[2]
+				sg.LightInfluence = opts.lightInfluence
+				sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+				sg.PixelsPerStud = 32
+				local img = Instance.new("ImageLabel")
+				img.Name = "Picture"
+				img.BackgroundTransparency = 1
+				img.Size = UDim2.fromScale(1, 1)
+				img.Image = image
+				img.Parent = sg
+				sg.Parent = card
+			else
+				local decal = Instance.new("Decal")
+				decal.Name = f[1]
+				decal.Texture = image
+				decal.Face = f[2]
+				decal.Parent = card
+			end
+		end
 		return card
+	end
+
+	-- 0.7.4c: put the owner's MaterialVariants on parts that already exist. `rules` is a list of
+	-- { variant, material, match = function(part, name) }; the first rule that matches wins. The part
+	-- takes the variant's base material (walls only: shape, size and collision do not change) and turns
+	-- white, because the part colour tints the map. Parts that already carry a variant (the living room
+	-- pilot) are left alone, and so is anything under the `skip` instances. Returns how many parts each variant got.
+	function Kit.dressSurfaces(root: Instance, rules, skip)
+		local counts = {}
+		local function skipped(p)
+			for _, s in ipairs(skip or {}) do
+				if p:IsDescendantOf(s) then
+					return true
+				end
+			end
+			return false
+		end
+		for _, p in ipairs(root:GetDescendants()) do
+			if p:IsA("BasePart") and p.MaterialVariant == "" and p.Transparency < 1 and not skipped(p) then
+				for _, rule in ipairs(rules) do
+					if rule.match(p, p.Name) then
+						p.Material = rule.material
+						p.MaterialVariant = rule.variant
+						p.Color = Color3.fromRGB(255, 255, 255)
+						counts[rule.variant] = (counts[rule.variant] or 0) + 1
+						break
+					end
+				end
+			end
+		end
+		return counts
+	end
+
+	-- 0.7.4c: surfaces that look the same in the shelter and the supermarket. The cracked asphalt and the
+	-- dead-grass yard were tried and removed by owner decision (2026-12-17): the outdoor ground keeps the
+	-- engine materials.
+	function Kit.sharedSurfaceRules()
+		return {
+			{ variant = "OwnerMetalRusty", material = M.CorrodedMetal, match = function(p) return p.Material == M.CorrodedMetal end },
+			{ variant = "OwnerRoofShingles", material = M.RoofShingles, match = function(p) return p.Material == M.RoofShingles end },
+			{ variant = "OwnerCardboard", material = M.Cardboard, match = function(p, n) return p.Material == M.Cardboard and n ~= "Pegboard" end },
+		}
 	end
 
 	-- Axis-aligned box from two corners (any order)
@@ -487,7 +556,7 @@ return function(R)
 	function Kit.light(parent, name, pos: Vector3, opts)
 		opts = opts or {}
 		local kind = opts.kind or "Bulb"
-		local size = if kind == "Tube" then Vector3.new(1.2, 0.3, 5) elseif kind == "Lamp" then Vector3.new(1.4, 1.2, 1.4) else Vector3.new(1.6, 0.4, 1.6)
+		local size = if opts.size then opts.size elseif kind == "Tube" then Vector3.new(1.2, 0.3, 5) elseif kind == "Lamp" then Vector3.new(1.4, 1.2, 1.4) else Vector3.new(1.6, 0.4, 1.6)
 		local fixture = Kit.part(parent, name, size, CFrame.new(pos), opts.fixtureColor or C.White, if opts.on == false then M.SmoothPlastic else M.Neon, {
 			CanCollide = false,
 			CastShadow = false,
@@ -497,14 +566,16 @@ return function(R)
 			fixture.Color = C.MetalDark
 			return fixture
 		end
-		local light = Instance.new(if kind == "Lamp" then "PointLight" else "SurfaceLight")
+		-- opts.spread (degrees): a SpotLight pointing down that also reaches the sides but never the
+		-- ceiling, for shelves beside an aisle light (0.7.4c)
+		local light = Instance.new(if opts.spread then "SpotLight" elseif kind == "Lamp" then "PointLight" else "SurfaceLight")
 		light.Brightness = opts.brightness or 1
 		light.Range = opts.range or 18
 		light.Color = opts.color or rgb(255, 228, 188)
 		light.Shadows = opts.shadows ~= false
-		if light:IsA("SurfaceLight") then
+		if light:IsA("SurfaceLight") or light:IsA("SpotLight") then
 			light.Face = Enum.NormalId.Bottom
-			light.Angle = opts.angle or 120
+			light.Angle = opts.spread or opts.angle or 120
 		end
 		light:SetAttribute("BaseBrightness", light.Brightness)
 		light.Parent = fixture

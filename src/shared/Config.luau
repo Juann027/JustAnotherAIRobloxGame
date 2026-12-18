@@ -847,6 +847,11 @@ Config.Assets = {
 	MaxShelfDecorModels = 2900,
 	ShelfDecorGap = 0.06,
 	ShelfDecorMaxRows = 1,
+	-- 0.7.4c: Day 0 is the first day of the collapse and the store is being grabbed empty, so its
+	-- shelves show more and wider gaps than the shelter shelves (owner, 2026-12-17). Visual only: the
+	-- 24 collectible items are unchanged.
+	SupermarketShelfEmptyChance = 0.45,
+	SupermarketShelfEmptyWidth = 4,
 	-- Inventory slots show a ViewportFrame of the owner's model when it is available
 	InventoryPreviews = true,
 }
