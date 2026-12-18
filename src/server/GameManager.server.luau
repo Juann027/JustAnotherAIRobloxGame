@@ -27,6 +27,7 @@ local SurvivorRegistry = require(Shared:WaitForChild("SurvivorRegistry"))
 local MatchStateLogic = require(Shared:WaitForChild("MatchStateLogic"))
 local RationLogic = require(Shared:WaitForChild("RationLogic"))
 local DoorWindowLogic = require(Shared:WaitForChild("DoorWindowLogic"))
+local ProxyVisibility = require(Shared:WaitForChild("Assets"):WaitForChild("ProxyVisibility"))
 
 local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
 
@@ -1077,8 +1078,8 @@ local function bindExpeditionPrompts()
 					)
 					if ok then
 						pr.Enabled = false
-						child.Transparency = 1
-						child.CanCollide = false
+						-- hides the owner model too (it stayed visible after collection before)
+						ProxyVisibility.SetShown(child, false)
 						notifyPlayer(player, "Scavenged: " .. msg, "Success")
 						broadcastState()
 					else
@@ -1148,8 +1149,8 @@ end
 local function resetExpeditionSiteVisuals()
 	for _, child in ipairs(world.ExpeditionPickupsFolder:GetChildren()) do
 		if child:IsA("BasePart") then
-			child.Transparency = 0
-			child.CanCollide = true
+			-- the placeholder stays hidden when an owner model is drawn inside it
+			ProxyVisibility.SetShown(child, true)
 			local pr = child:FindFirstChildOfClass("ProximityPrompt")
 			if pr then
 				pr.Enabled = true

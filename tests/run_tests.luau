@@ -1870,6 +1870,48 @@ runTest("INC-13 mouse guard: game prompts are never keyed to KeyCode.Unknown (mo
 	walk("src")
 end)
 
+-- Live check 2026-12-18: a collected expedition item hid only its proxy part, so the owner model
+-- stayed drawn; a match restart set the proxy back to Transparency 0 around the owner model.
+runTest("0.7.4a expedition items: collecting hides the owner model, restart shows it without the placeholder", function()
+	local roblox = require("@lune/roblox")
+	local ProxyVisibility = require("../src/shared/Assets/ProxyVisibility")
+	local proxy = roblox.Instance.new("Part")
+	proxy.Transparency = 1 -- AttachToProxy hides the placeholder
+	local visual = roblox.Instance.new("Model")
+	visual.Name = "OwnerVisual"
+	visual.Parent = proxy
+	local body = roblox.Instance.new("Part")
+	body.Transparency = 0
+	body.Parent = visual
+	local glass = roblox.Instance.new("Part")
+	glass.Transparency = 0.4
+	glass.Parent = visual
+
+	ProxyVisibility.SetShown(proxy, false)
+	assertEq(proxy.Transparency, 1, "collected: proxy hidden")
+	assertEq(proxy.CanCollide, false, "collected: proxy does not collide")
+	assertEq(body.Transparency, 1, "collected: owner model hidden")
+	assertEq(glass.Transparency, 1, "collected: see-through part hidden")
+
+	ProxyVisibility.SetShown(proxy, true)
+	assertEq(proxy.Transparency, 1, "restart: placeholder stays hidden under the owner model")
+	assertEq(proxy.CanCollide, true, "restart: proxy collides again")
+	assertEq(body.Transparency, 0, "restart: owner model shown")
+	assertTrue(math.abs(glass.Transparency - 0.4) < 1e-6, "restart: see-through part keeps its own transparency")
+
+	-- a proxy with no owner model still shows its placeholder
+	local plain = roblox.Instance.new("Part")
+	ProxyVisibility.SetShown(plain, false)
+	assertEq(plain.Transparency, 1, "plain proxy hidden")
+	ProxyVisibility.SetShown(plain, true)
+	assertEq(plain.Transparency, 0, "plain proxy shown")
+
+	local server = fs.readFile("src/server/GameManager.server.luau")
+	local _, uses = string.gsub(server, "ProxyVisibility%.SetShown%(child, ", "")
+	assertEq(uses, 2, "site pickups are hidden and reset through ProxyVisibility")
+	assertEq(string.find(server, "child.Transparency = 0", 1, true), nil, "reset no longer forces the placeholder visible")
+end)
+
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))
 if failed > 0 then
 	process.exit(1)

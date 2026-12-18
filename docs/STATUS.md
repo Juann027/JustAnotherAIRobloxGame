@@ -40,16 +40,15 @@ Log: [audit-log/2026-12-18-0.7.4a-mouse-fix-live](knowledge/audit-log/2026-12-18
 
 **Not verified.** Test 11 (same-player reconnect): Studio gives a rejoining client a new identity, which the lobby correctly refuses. Real gamepad and touch input (the MCP sends gamepad buttons as keyboard). The cloud place.
 
-**New finding, not fixed (owner decision).** A collected expedition item's owner model stays visible: the 0.6.0 handler hides the placeholder part (Transparency 1) but not the `OwnerVisual` added in 0.7.4a. Steps and cause in the log.
+**New finding, fixed on the owner's go-ahead.** A collected expedition item's owner model stayed visible, and a match restart brought the grey placeholder back around it: the 0.6.0 hide/reset code touched only the proxy part, not the `OwnerVisual` added in 0.7.4a. `ProxyVisibility.SetShown` now handles both; a Lune test fails on the old code and passes; seen live (collected coffee tin gone; after a restart it is back as the owner model with no placeholder) ([INC-15](knowledge/incidents/INC-2026-12-18-15-expedition-item-stays-visible.md)). Lune 52/52, `luau.compile` 40 files, `rojo build` ok.
 
 **Known issues (not fixed, out of scope).**
-- Collected expedition items stay drawn (above).
 - Pressing the reserved keys F15 or gamepad L2 fires native prompts in range; the server ignores them and the diagnostics log a line.
 - Expedition pickups float about 0.5–1 stud above the floor; the loot offsets have been like that since 0.6.0.
 - Inventory previews are small (44 px); the TV corner is dark.
 - The owner's cloud place (91910920978801) still holds build 0.4.0, so mouse clicks there still behave as before. It was not changed or published.
 
-**Next step.** Owner decision on the expedition item that stays visible; owner review of PR #12. Sync the cloud place to the branch only when the owner asks.
+**Next step.** Owner review of PR #12. Sync the cloud place to the branch only when the owner asks.
 
 ## Previous milestone — 0.7.3.1 Technical Stabilization
 
