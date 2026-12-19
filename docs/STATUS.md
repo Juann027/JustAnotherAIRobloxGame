@@ -350,3 +350,7 @@ Keep modal ownership in HUDController.open. It leaves the default camera in cont
 - Manual 2-client Studio Local Server playtest by owner (MCP single-client limitation).
 - `python3` was unavailable in this shell to execute `simulations/survival_economy.py` directly (updated script is ready to run whenever Python 3 is available).
 - **Next step**: Owner reviews PR #8 (`phase/0.7.1-survival-experience-rework` stacked on PR #7) and approves merging before Claude/Astra visual/UI integration and Phase II (`0.8.x` — Psychological Horror & Active Nighttime Vigilance).
+
+## Separate art study | Depot 17
+
+Branch `art/depot17-storm-lobby` based on `4f8d30c`. [Local Studio prototype and QA notes](../prototypes/Depot17/README.md) and [L01 art sources](../assets/source/L01_Lobby_Essentials/README.md). The operational lobby and match projects are unchanged. Single-client Studio navigation and visual review only. Lune compiled 60 files and passed 65 tests. Both Rojo projects built successfully. Next step is owner review of the local prototype before any integration or multiplayer validation.
