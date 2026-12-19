@@ -2232,7 +2232,7 @@ runTest("0.7.5 dev clock: pause stops phase, ration and NPC timers; speed multip
 	assertEq(Config.PhaseDurations.Day, 150, "normal Day duration")
 	assertEq(Config.PhaseDurations.Night, 120, "normal Night duration")
 	local dev = fs.readFile("src/server/DevCommands.luau")
-	assertTrue(string.find(dev, "local timeScale = 1\n", 1, true) ~= nil, "default speed 1")
+	assertTrue(string.find(dev, "local timeScale = 1\r?\n") ~= nil, "default speed 1") -- CRLF checkouts too
 end)
 
 runTest("0.7.5 dev go to: Day 3 Night through every dawn (rations, production), no shortcuts", function()
@@ -2350,6 +2350,216 @@ runTest("0.7.5 dev give: items through the catalog within backpack and storage l
 	assertEq(DevCore.GiveEnergy(nil, 1, Config), false, "unknown survivor")
 	rec.Survival.IsAlive = false
 	assertEq(DevCore.GiveEnergy(rec, 1, Config), false, "dead survivor refused")
+end)
+
+
+-- 0.8.0 lobby ---------------------------------------------------------------------------------
+local LobbyQueue = require("../src/lobby/shared/LobbyQueue")
+local LobbyConfig = require("../src/lobby/shared/LobbyConfig")
+local MatchRoster = require("../src/shared/MatchRoster")
+
+local function newLobby()
+	return LobbyQueue.New(LobbyConfig.Pads, LobbyConfig)
+end
+
+runTest("0.8.0 lobby config: modes agree with the match, max 4, more than one pad per mode, unique ids", function()
+	for mode, cap in pairs(LobbyConfig.Modes) do
+		assertEq(MatchRoster.ModeCapacity[mode], cap, "match capacity for " .. mode)
+		assertTrue(cap >= 1 and cap <= 4, "capacity 1..4 for " .. mode)
+	end
+	for mode, cap in pairs(MatchRoster.ModeCapacity) do
+		assertEq(LobbyConfig.Modes[mode], cap, "lobby capacity for " .. mode)
+	end
+	assertEq(LobbyConfig.Modes.Solo, 1, "Solo 1")
+	assertEq(LobbyConfig.Modes.Duo, 2, "Duo 2")
+	assertEq(LobbyConfig.Modes.Squad, 4, "Squad 4")
+	local perMode, ids = {}, {}
+	for _, pad in ipairs(LobbyConfig.Pads) do
+		assertTrue(ids[pad.Id] == nil, "unique pad id " .. pad.Id)
+		ids[pad.Id] = true
+		perMode[pad.Mode] = (perMode[pad.Mode] or 0) + 1
+	end
+	for mode in pairs(LobbyConfig.Modes) do
+		assertTrue((perMode[mode] or 0) >= 2, "more than one pad for " .. mode)
+	end
+	local okBad = pcall(LobbyQueue.New, { { Id = "x", Mode = "Raid" } }, LobbyConfig)
+	assertEq(okBad, false, "unknown mode refused")
+	local okBig = pcall(LobbyQueue.New, { { Id = "x", Mode = "Big" } }, { Modes = { Big = 5 }, CountdownSeconds = 5 })
+	assertEq(okBig, false, "mode over 4 refused")
+	-- The lobby place carries only lobby code: no match server, no match shared modules.
+	local proj = require("@lune/fs").readFile("lobby.project.json")
+	assertTrue(string.find(proj, "src/server", 1, true) == nil, "no match server code in the lobby")
+	assertTrue(string.find(proj, "\"src/shared\"", 1, true) == nil, "no match shared folder in the lobby")
+	assertTrue(string.find(proj, "src/lobby/shared", 1, true) ~= nil, "lobby shared mapped")
+	-- No deprecated teleport APIs and no purchase code in the lobby server.
+	local srv = require("@lune/fs").readFile("src/lobby/server/LobbyServer.server.luau")
+	for _, banned in ipairs({ "ReserveServer", "TeleportPartyAsync", "TeleportToPrivateServer", "ShouldReserveServer", "ReservedServerAccessCode", "MarketplaceService", "GamePass" }) do
+		assertTrue(string.find(srv, banned, 1, true) == nil, "lobby server does not use " .. banned)
+	end
+	assertTrue(string.find(srv, "TeleportAsync", 1, true) ~= nil and string.find(srv, "ReservedServerId", 1, true) ~= nil, "TeleportAsync + ReservedServerId")
+end)
+
+runTest("0.8.0 lobby queue: join, leave, counter, one room at a time, full room refuses", function()
+	local s = newLobby()
+	assertEq(LobbyQueue.Join(s, "squad_1", 1, 0), true, "join")
+	assertEq(LobbyQueue.Join(s, "squad_1", 1, 0), true, "join again is a no-op")
+	assertEq(LobbyQueue.Describe(s, "squad_1").Count, 1, "1/4")
+	assertEq(LobbyQueue.Describe(s, "squad_1").LeaderUserId, 1, "leader")
+	local okOther, why = LobbyQueue.Join(s, "duo_1", 1, 0)
+	assertEq(okOther, false, "one room at a time")
+	assertTrue(why ~= nil, "reason given")
+	assertEq(LobbyQueue.Join(s, "squad_1", 2, 0), true, "second")
+	assertEq(LobbyQueue.Describe(s, "squad_1").Count, 2, "2/4")
+	local left, cancelled = LobbyQueue.Leave(s, 1)
+	assertEq(left, "squad_1", "left squad_1")
+	assertEq(cancelled, false, "no countdown to cancel")
+	assertEq(LobbyQueue.Describe(s, "squad_1").Count, 1, "1/4 after leave")
+	assertEq(LobbyQueue.Describe(s, "squad_1").LeaderUserId, 2, "next in queue leads")
+	assertEq(LobbyQueue.Leave(s, 99), nil, "leaving with no room is a no-op")
+	assertEq(LobbyQueue.Join(s, "duo_1", 1, 0), true, "free to join another room after leaving")
+	assertEq(LobbyQueue.Join(s, "duo_1", 3, 0), true, "duo fills")
+	local okFull = LobbyQueue.Join(s, "duo_1", 4, 0)
+	assertEq(okFull, false, "full duo refuses a third")
+	assertEq(LobbyQueue.Join(s, "nope", 5, 0), false, "unknown pad")
+end)
+
+runTest("0.8.0 lobby rooms: full room counts down and launches; leaving cancels; Start only by the first", function()
+	local s = newLobby()
+	-- Solo fills with one player and counts down at once.
+	LobbyQueue.Join(s, "solo_1", 10, 100)
+	assertEq(s.Pads.solo_1.Status, "Countdown", "solo counts down when full")
+	assertEq(#LobbyQueue.Step(s, 104.9), 0, "not yet")
+	local launches = LobbyQueue.Step(s, 105)
+	assertEq(#launches, 1, "launch after the countdown")
+	assertEq(launches[1].Mode, "Solo", "mode")
+	assertEq(launches[1].Members[1], 10, "member")
+	assertEq(s.Pads.solo_1.Status, "Launching", "launching")
+	assertEq(LobbyQueue.Leave(s, 10), nil, "stepping off a launching room is ignored")
+	assertEq(LobbyQueue.Join(s, "solo_1", 11, 106), false, "launching room refuses joins")
+
+	-- Squad: Start by a non-leader refused, by the leader with 2 players accepted.
+	LobbyQueue.Join(s, "squad_2", 20, 200)
+	LobbyQueue.Join(s, "squad_2", 21, 200)
+	assertEq(LobbyQueue.RequestStart(s, 21, 201), false, "only the first can start")
+	assertEq(LobbyQueue.RequestStart(s, 99, 201), false, "not in a room")
+	assertEq(LobbyQueue.RequestStart(s, 20, 201), true, "leader starts")
+	assertEq(LobbyQueue.RequestStart(s, 20, 201), false, "already starting")
+	assertEq(s.Pads.squad_2.CountdownEndsAt, 201 + LobbyConfig.CountdownSeconds, "countdown length")
+	-- A third joins during the countdown: allowed, countdown goes on.
+	assertEq(LobbyQueue.Join(s, "squad_2", 22, 202), true, "join during countdown")
+	assertEq(s.Pads.squad_2.Status, "Countdown", "still counting down")
+	-- Someone leaves: cancelled, back to Open with the rest kept.
+	local _, cancelled = LobbyQueue.Leave(s, 21)
+	assertEq(cancelled, true, "leaving cancels")
+	assertEq(s.Pads.squad_2.Status, "Open", "open again")
+	assertEq(#LobbyQueue.Step(s, 300), 0, "cancelled room does not launch")
+	assertEq(LobbyQueue.Describe(s, "squad_2").Count, 2, "others still queued")
+
+	-- Squad fills to 4: automatic countdown, launch with all four in order.
+	LobbyQueue.Join(s, "squad_2", 23, 400)
+	LobbyQueue.Join(s, "squad_2", 24, 400)
+	assertEq(s.Pads.squad_2.Status, "Countdown", "full squad counts down")
+	local l2 = LobbyQueue.Step(s, 400 + LobbyConfig.CountdownSeconds)
+	assertEq(#l2, 1, "squad launches")
+	assertEq(#l2[1].Members, 4, "four members")
+	assertEq(table.concat(l2[1].Members, ","), "20,22,23,24", "arrival order")
+end)
+
+runTest("0.8.0 lobby teleport failure: room returns with the same members; a lone failure is released", function()
+	local s = newLobby()
+	LobbyQueue.Join(s, "duo_2", 1, 0)
+	LobbyQueue.Join(s, "duo_2", 2, 0)
+	LobbyQueue.Step(s, 10)
+	assertEq(s.Pads.duo_2.Status, "Launching", "launching")
+	local back = LobbyQueue.LaunchFailed(s, "duo_2")
+	assertEq(table.concat(back, ","), "1,2", "both returned, same order")
+	assertEq(s.Pads.duo_2.Status, "Open", "open again")
+	assertEq(s.PlayerPad[1], "duo_2", "player 1 still queued")
+	assertEq(s.PlayerPad[2], "duo_2", "player 2 still queued")
+	assertEq(#LobbyQueue.LaunchFailed(s, "duo_2"), 0, "not launching: nothing to return")
+	-- No automatic retry loop: the leader presses Start again.
+	assertEq(LobbyQueue.RequestStart(s, 1, 20), true, "leader can start again")
+	LobbyQueue.Step(s, 20 + LobbyConfig.CountdownSeconds)
+	assertEq(s.Pads.duo_2.Status, "Launching", "launching again")
+	-- Player 2's teleport fails after the call succeeded: released, can join another room.
+	assertEq(LobbyQueue.ReleaseFromLaunch(s, 2), "duo_2", "released")
+	assertEq(s.PlayerPad[2], nil, "not queued")
+	assertEq(LobbyQueue.Join(s, "duo_3", 2, 30), true, "joins another room")
+	assertEq(LobbyQueue.ReleaseFromLaunch(s, 2), nil, "not launching: nothing to release")
+	-- Player 1 arrives in the match (leaves the lobby server): the room is free again.
+	LobbyQueue.Leave(s, 1, true)
+	assertEq(s.Pads.duo_2.Status, "Open", "empty launching room reopens")
+	assertEq(LobbyQueue.Describe(s, "duo_2").Count, 0, "0/2")
+end)
+
+local function lobbyJoin(members: { number }, mode: string, ticket: string)
+	return { Members = members, TeleportData = { source = "lobby", mode = mode, ticket = ticket } }
+end
+
+runTest("0.8.0 match entry: lobby group admitted, others refused; Studio without lobby unchanged; refused outside Studio", function()
+	local T = "11111111-2222-3333-4444-555555555555"
+	-- Studio, no teleport data: plays as before.
+	local studio = MatchRoster.New()
+	assertEq(MatchRoster.Admit(studio, 1, {}, true, 0), true, "Studio without lobby admitted")
+	assertEq(MatchRoster.IsHolding(studio, 0, 20), false, "no hold without a lobby group")
+	-- Outside Studio, no teleport data: refused.
+	local live = MatchRoster.New()
+	local okLive, why = MatchRoster.Admit(live, 1, {}, false, 0)
+	assertEq(okLive, false, "refused outside Studio")
+	assertTrue(why ~= nil, "reason")
+	assertEq(MatchRoster.Admit(live, 1, { TeleportData = { source = "elsewhere", mode = "Duo", ticket = T } }, false, 0), false, "not from the lobby")
+	assertEq(MatchRoster.Admit(live, 1, lobbyJoin({ 1 }, "Raid", T), false, 0), false, "unknown mode")
+	assertEq(MatchRoster.Admit(live, 1, lobbyJoin({ 1 }, "Duo", "short"), false, 0), false, "bad ticket")
+	assertEq(MatchRoster.Admit(live, 1, lobbyJoin({ 1, 2, 3 }, "Duo", T), false, 0), false, "group larger than the mode")
+	assertEq(live.FromLobby, false, "a refused group fixes nothing")
+
+	-- A Squad group of 3 (leader pressed Start).
+	local r = MatchRoster.New()
+	assertEq(MatchRoster.Admit(r, 7, lobbyJoin({ 7, 8, 9 }, "Squad", T), false, 50), true, "first member")
+	assertEq(r.Mode, "Squad", "mode kept")
+	assertEq(MatchRoster.Admit(r, 8, lobbyJoin({ 7, 8, 9 }, "Squad", T), false, 51), true, "second member")
+	assertEq(MatchRoster.Admit(r, 5, lobbyJoin({ 5 }, "Solo", "99999999-0000"), false, 52), false, "another group's ticket")
+	assertEq(MatchRoster.Admit(r, 6, lobbyJoin({ 6 }, "Squad", T), false, 52), false, "same ticket, not a member")
+	assertEq(MatchRoster.Admit(r, 4, {}, true, 52), false, "no lobby data refused once a group is set, even in Studio")
+	-- Members with junk values are ignored.
+	local junk = MatchRoster.ParseJoinData({ Members = { 1, "2", 0 / 0, math.huge, -3, 1.5, 1 }, TeleportData = { source = "lobby", mode = "Duo", ticket = T } }) :: any
+	assertEq(#junk.Members, 1, "only valid, unique UserIds")
+end)
+
+runTest("0.8.0 match entry: Day 0 waits for the group (all in or timeout), then the composition uses who arrived", function()
+	local T = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	local WAIT = 20
+	-- Everyone arrives: the hold ends at once.
+	local r = MatchRoster.New()
+	MatchRoster.Admit(r, 1, lobbyJoin({ 1, 2 }, "Duo", T), false, 0)
+	assertEq(MatchRoster.IsHolding(r, 1, WAIT), true, "waiting for player 2")
+	MatchRoster.Admit(r, 2, lobbyJoin({ 1, 2 }, "Duo", T), false, 3)
+	assertEq(MatchRoster.IsHolding(r, 3, WAIT), false, "all arrived")
+	-- Composition (the real registry) with both: Multiplayer, no companion.
+	local reg = SurvivorRegistry.New()
+	for _, uid in ipairs({ 1, 2 }) do
+		assertEq(SurvivorRegistry.CheckMatchAdmission(reg, uid), true, "admitted before the lock")
+		SurvivorRegistry.EnsureHumanSurvivor(reg, uid, "P" .. uid, Config, 0)
+	end
+	local mode = SurvivorRegistry.LockMatchComposition(reg, SurvivorRegistry.GetHumanParticipantCount(reg), Config)
+	assertEq(mode, "Multiplayer", "duo plays multiplayer")
+	assertEq(SurvivorRegistry.CheckMatchAdmission(reg, 3), false, "nobody new after the lock")
+	assertEq(SurvivorRegistry.CheckMatchAdmission(reg, 2), true, "original member can rejoin")
+
+	-- Duo partner never arrives: hold ends after WAIT, the leader plays Solo with the companion.
+	local r2 = MatchRoster.New()
+	MatchRoster.Admit(r2, 1, lobbyJoin({ 1, 2 }, "Duo", T), false, 100)
+	assertEq(MatchRoster.IsHolding(r2, 100 + WAIT - 0.1, WAIT), true, "still waiting")
+	assertEq(MatchRoster.IsHolding(r2, 100 + WAIT, WAIT), false, "timed out")
+	assertEq(MatchRoster.IsHolding(r2, 100 + WAIT + 1, WAIT), false, "stays released")
+	local reg2 = SurvivorRegistry.New()
+	SurvivorRegistry.EnsureHumanSurvivor(reg2, 1, "P1", Config, 0)
+	local mode2, companion = SurvivorRegistry.LockMatchComposition(reg2, SurvivorRegistry.GetHumanParticipantCount(reg2), Config)
+	assertEq(mode2, "Solo", "alone: Solo")
+	assertTrue(companion ~= nil, "Solo companion added")
+	assertEq(MatchRoster.ArrivedCount(r2), 1, "one arrived")
+	-- The late partner arriving during Day 0 is still a group member (admitted by the roster).
+	assertEq(MatchRoster.Admit(r2, 2, lobbyJoin({ 1, 2 }, "Duo", T), false, 130), true, "late member is in the group")
 end)
 
 print(string.format("\nTest Summary: %d passed, %d failed", passed, failed))
