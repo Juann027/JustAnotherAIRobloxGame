@@ -27,6 +27,7 @@ local SurvivorRegistry = require(Shared:WaitForChild("SurvivorRegistry"))
 local MatchStateLogic = require(Shared:WaitForChild("MatchStateLogic"))
 local RationLogic = require(Shared:WaitForChild("RationLogic"))
 local DoorWindowLogic = require(Shared:WaitForChild("DoorWindowLogic"))
+local MatchRoster = require(Shared:WaitForChild("MatchRoster"))
 local ProxyVisibility = require(Shared:WaitForChild("Assets"):WaitForChild("ProxyVisibility"))
 
 local WorldBuilder = require(script.Parent:WaitForChild("WorldBuilder"))
@@ -119,6 +120,11 @@ end
 -- 0.7.3.1: players refused by match admission (lobby model). They are kicked at once; this set
 -- keeps the short window before removal from touching match state.
 local refusedPlayers: { [Player]: boolean } = {}
+
+-- 0.8.0 lobby entry: the group teleported from the lobby (GetJoinData Members + TeleportData).
+-- Empty in Studio without a lobby, where the match works as before.
+local matchRoster = MatchRoster.New()
+local groupHoldAnnounced = false
 
 local function isPlayerAliveAndActive(player: Player): boolean
 	local rec = SurvivorRegistry.GetByUserId(survivorRegistry, player.UserId)
@@ -2150,6 +2156,20 @@ end)
 local function onPlayerAdded(player: Player)
 	local key = getPlayerKey(player)
 
+	-- 0.8.0: only the lobby group enters (outside Studio a player without lobby TeleportData is
+	-- refused). Checked before CheckMatchAdmission, which still guards the composition lock.
+	local okJoin, joinData = pcall(function()
+		return player:GetJoinData()
+	end)
+	local inGroup, groupRefusal = MatchRoster.Admit(
+		matchRoster, player.UserId, if okJoin then joinData else nil, RunService:IsStudio(), os.clock()
+	)
+	if not inGroup then
+		refusedPlayers[player] = true
+		player:Kick(groupRefusal)
+		return
+	end
+
 	-- 0.7.3.1 (owner decision, lobby model): admission is enforced here, before any state is
 	-- created. A player who was not a participant when the match composition locked is refused and
 	-- removed; original participants reconnect with their saved survivor, backpack and team.
@@ -2581,7 +2601,22 @@ RunService.Heartbeat:Connect(function(dt: number)
 		end
 	end
 
-	advanceMatchClock(dt * DevCommands.GetTimeScale())
+	-- 0.8.0: Day 0 waits for the lobby group (all in, or Config.Lobby.GroupWaitSeconds after the
+	-- first arrival) so the composition at the Day 1 lock counts the whole group.
+	local holding = matchState.Phase == Config.Phases.DayZero
+		and MatchRoster.IsHolding(matchRoster, os.clock(), Config.Lobby.GroupWaitSeconds)
+	if holding then
+		if not groupHoldAnnounced then
+			groupHoldAnnounced = true
+			notifyAll(string.format("Waiting for your group (%d/%d)...", MatchRoster.ArrivedCount(matchRoster), #matchRoster.ExpectedOrder), "Info")
+		end
+	else
+		if groupHoldAnnounced and matchRoster.HoldReleased then
+			groupHoldAnnounced = false
+			notifyAll(string.format("Group ready (%d/%d). Day 0 begins.", MatchRoster.ArrivedCount(matchRoster), #matchRoster.ExpectedOrder), "Info")
+		end
+		advanceMatchClock(dt * DevCommands.GetTimeScale())
+	end
 
 	updateThreatVisuals(elapsed)
 

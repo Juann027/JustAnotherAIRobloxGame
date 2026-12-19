@@ -1,6 +1,25 @@
 # Status and handoff
 
-## Current milestone — 0.7.5 Dev mode (testing tool)
+## Current milestone — 0.8.0 Basic lobby
+
+Branch `phase/0.8.0-lobby`, stacked on `phase/0.7.5-dev-mode` (`4d5323f`), draft PR against it. Decision [D-005](knowledge/decisions/D-005-lobby.md); audit [2026-12-18-0.8.0-lobby](knowledge/audit-log/2026-12-18-0.8.0-lobby.md). No economy change, no purchase, no upload, no place created or published.
+
+**Done.**
+- Lobby place, separate Rojo project `lobby.project.json` (`src/lobby/shared`, `server`, `client`; no match code): plain hub (floor, walls, spawn) and 9 pads (3 Solo, 3 Duo, 3 Squad) with a counter over each.
+- `src/lobby/shared/LobbyQueue.luau` (pure): join/leave, one room per player, full → 5 s countdown, Start by the first in queue, leaving cancels, launch, failed launch returns the same members, lone failure released.
+- `LobbyServer`: position polling every 0.25 s, notices, `TeleportAsync` + `ReservedServerId` (new GUID) + TeleportData `{source, mode, ticket}`, 3 attempts, `TeleportInitFailed` retries. `LobbyClient`: room panel, Start button (leader only), countdown, notices.
+- Match: `src/shared/MatchRoster.luau` (pure) + `GameManager` entry: lobby group from `GetJoinData()` (Members + TeleportData), others refused; Day 0 waits for the group (`Config.Lobby.GroupWaitSeconds = 20`); Studio without lobby data unchanged.
+
+**Evidence.** Automated: Lune 65/65 (6 new; one 0.7.5 test fixed for CRLF checkouts), `luau.compile` 49 files, both `rojo build` ok. Live, lobby place, 3 clients: counters equal on all clients, step on/off, Start only by the leader, countdown, cancel on leave, full-room refusal, automatic countdown on full Duo and Solo, expected teleport failure (`Invalid placeId`, MatchPlaceId 0) returning each room with its members and a notice. Live, match place, 1 client: admitted without lobby data, clock runs, 0 diagnostics findings, Solo lock with companion.
+
+**Not verified.** Real teleport and match-side group admission (needs both places in one universe), `TeleportInitFailed` retries, 20–30 players, touch/gamepad.
+
+**Owner actions (not done, need OK).** In the game's universe: create the Lobby place and the Match place (or use the existing start place for one of them), make Lobby the start place, set MaxPlayers (Lobby ~30, Match 4), Access Control for Places = "Secure within universe only", then put the Match place id in `LobbyConfig.MatchPlaceId`. Without that the lobby cannot send anyone. Note: once the Match code runs outside Studio it refuses anyone who did not come from the lobby.
+
+**Next step.** Owner review of the draft PR and the place setup above; then a real teleport test (Studio Test on the Lobby place of that universe).
+
+## Previous milestone — 0.7.5 Dev mode (testing tool)
+
 
 Branch `phase/0.7.5-dev-mode`, stacked on `phase/0.7.4c-texture-batch2` (`2faacb4`), draft PR against it. Owner-authorized testing tool, not a mechanic: no economy change, no phase duration change, no new rule, no upload, no merge, no publish. Reference for every command and MCP example: [DEV_MODE](DEV_MODE.md); decision [D-004](knowledge/decisions/D-004-dev-mode.md).
 

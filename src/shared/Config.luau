@@ -690,6 +690,12 @@ Config.PhaseDurations = {
 	Night = 120,
 }
 
+-- 0.8.0 lobby entry (docs/knowledge/decisions/D-005-lobby.md): how long Day 0 waits for the rest of
+-- the lobby group after the first member arrives before the match goes on with whoever came.
+Config.Lobby = {
+	GroupWaitSeconds = 20,
+}
+
 Config.DevPhaseDurations = {
 	DayZero = 20,
 	DawnRation = 20,
